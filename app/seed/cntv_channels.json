@@ -1,0 +1,347 @@
+[
+  {
+    "source_channel_id": "cctv1",
+    "name": "CCTV-1 综合",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv10",
+    "name": "CCTV-10 科教",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv11",
+    "name": "CCTV-11 戏曲",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv12",
+    "name": "CCTV-12 社会与法",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv13",
+    "name": "CCTV-13 新闻",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv15",
+    "name": "CCTV-15 音乐",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv16",
+    "name": "CCTV-16奥林匹克",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv17",
+    "name": "CCTV-17农业农村",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv2",
+    "name": "CCTV-2 财经",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv3",
+    "name": "CCTV-3 综艺",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv4",
+    "name": "CCTV-4 (亚洲)",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv4k",
+    "name": "CCTV-4K",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv5",
+    "name": "CCTV-5 体育",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv5plus",
+    "name": "CCTV-5+ 体育赛事",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv6",
+    "name": "CCTV-6 电影",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv7",
+    "name": "CCTV-7 国防军事",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv8",
+    "name": "CCTV-8 电视剧",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctv8k",
+    "name": "CCTV-8K",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctvamerica",
+    "name": "CCTV-4 (美洲)",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctvchild",
+    "name": "CCTV-14 少儿",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctveurope",
+    "name": "CCTV-4 (欧洲)",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "cctvjilu",
+    "name": "CCTV-9 纪录",
+    "group_name": "CCTV"
+  },
+  {
+    "source_channel_id": "anhui",
+    "name": "安徽卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "bingtuan",
+    "name": "兵团卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "btv1",
+    "name": "北京卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "chongqing",
+    "name": "重庆卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "dongfang",
+    "name": "东方卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "dongnan",
+    "name": "东南卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "gansu",
+    "name": "甘肃卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "guangdong",
+    "name": "广东卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "guangxi",
+    "name": "广西卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "guizhou",
+    "name": "贵州卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "hebei",
+    "name": "河北卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "heilongjiang",
+    "name": "黑龙江卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "henan",
+    "name": "河南卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "hubei",
+    "name": "湖北卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "hunan",
+    "name": "湖南卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "jiangsu",
+    "name": "江苏卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "jiangxi",
+    "name": "江西卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "jilin",
+    "name": "吉林卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "liaoning",
+    "name": "辽宁卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "neimenggu",
+    "name": "内蒙古卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "ningxia",
+    "name": "宁夏卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "qinghai",
+    "name": "青海卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "shan1xi",
+    "name": "山西卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "shan3xi",
+    "name": "陕西卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "shandong",
+    "name": "山东卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "shenzhen",
+    "name": "深圳卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "sichuan",
+    "name": "四川卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "tianjin",
+    "name": "天津卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "travel",
+    "name": "海南卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "xiamen",
+    "name": "厦门卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "xianggangweishi",
+    "name": "香港卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "xinjiang",
+    "name": "新疆卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "xizang",
+    "name": "西藏卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "yanbian",
+    "name": "延边卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "yunnan",
+    "name": "云南卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "zhejiang",
+    "name": "浙江卫视",
+    "group_name": "卫视频道"
+  },
+  {
+    "source_channel_id": "btv2",
+    "name": "BRTV文艺",
+    "group_name": "地方频道"
+  },
+  {
+    "source_channel_id": "btv3",
+    "name": "BRTV纪实科教",
+    "group_name": "地方频道"
+  },
+  {
+    "source_channel_id": "btv4",
+    "name": "BRTV影视",
+    "group_name": "地方频道"
+  },
+  {
+    "source_channel_id": "btv5",
+    "name": "BRTV财经",
+    "group_name": "地方频道"
+  },
+  {
+    "source_channel_id": "btv7",
+    "name": "BRTV生活",
+    "group_name": "地方频道"
+  },
+  {
+    "source_channel_id": "btv9",
+    "name": "BRTV新闻",
+    "group_name": "地方频道"
+  },
+  {
+    "source_channel_id": "tianjin1",
+    "name": "天津1套",
+    "group_name": "地方频道"
+  },
+  {
+    "source_channel_id": "cetv1",
+    "name": "CETV-1",
+    "group_name": "CETV"
+  },
+  {
+    "source_channel_id": "cetv2",
+    "name": "CETV-2",
+    "group_name": "CETV"
+  },
+  {
+    "source_channel_id": "cetv3",
+    "name": "CETV-3",
+    "group_name": "CETV"
+  },
+  {
+    "source_channel_id": "cetv4",
+    "name": "CETV-4",
+    "group_name": "CETV"
+  }
+]

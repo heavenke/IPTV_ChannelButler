@@ -1,0 +1,406 @@
+.live-metrics {
+  @apply grid gap-2.5 sm:grid-cols-3 sm:gap-3;
+}
+
+.live-metric {
+  @apply flex min-w-0 items-center gap-2.5 px-3 py-2.5 sm:px-3.5;
+}
+
+.live-metric > div {
+  @apply min-w-0 flex-1;
+}
+
+.live-metric .badge {
+  @apply whitespace-nowrap max-lg:hidden;
+}
+
+.live-metric-icon {
+  @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-signal-violet/15 bg-signal-violet/10 text-violet-200;
+}
+
+.live-metric-icon.metric-mint {
+  @apply border-signal-mint/15 bg-signal-mint/10 text-emerald-200;
+}
+
+.live-metric h2 {
+  @apply text-xs font-medium leading-4 text-white/65;
+}
+
+.live-metric p {
+  @apply mt-0.5 text-xs leading-5 text-white/80;
+}
+
+.live-metric strong {
+  @apply text-sm font-semibold tabular-nums text-white;
+}
+
+.live-metric-note {
+  @apply text-white/55;
+}
+
+.live-workspace {
+  @apply mt-3.5 grid min-w-0 items-start gap-3.5 min-[1050px]:grid-cols-[minmax(0,2.05fr)_minmax(320px,1fr)];
+}
+
+.live-main {
+  @apply grid min-w-0 gap-3.5;
+}
+
+.preview-panel,
+.channel-panel,
+.line-panel {
+  @apply min-w-0 p-3.5 sm:p-4;
+}
+
+.preview-heading {
+  @apply mb-3 flex min-w-0 items-center justify-between gap-2;
+}
+
+.preview-screen {
+  @apply relative isolate overflow-hidden rounded-[10px] border border-white/[0.08] bg-[#080c13];
+  height: clamp(208px, 20.8vw, 300px);
+}
+
+.preview-idle {
+  @apply absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center text-[13px] text-white/65;
+  background:
+    radial-gradient(ellipse at 50% 60%, #13283b 0%, #0c1725 45%, #070b13 92%),
+    #080c13;
+}
+
+.preview-idle::before {
+  content: '';
+  @apply pointer-events-none absolute inset-0;
+  background-image:
+    linear-gradient(#8ab3f714 1px, transparent 1px),
+    linear-gradient(90deg, #8ab3f714 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse at center, #000, transparent 77%);
+}
+
+.preview-idle > * {
+  @apply relative;
+}
+
+.preview-idle-mark {
+  @apply grid h-[74px] w-[74px] place-items-center rounded-[22px] border border-signal-violet/25 bg-ink-800 text-violet-200;
+  box-shadow: inset 0 1px 0 #ffffff19, 0 0 32px #4a7ec029;
+}
+
+.preview-idle-mark img {
+  @apply h-full w-full object-contain p-2.5;
+}
+
+.preview-video {
+  @apply absolute inset-0 h-full w-full bg-black object-contain;
+}
+
+.preview-notice {
+  @apply absolute inset-x-4 top-1/2 mx-auto flex w-fit max-w-[94%] -translate-y-1/2 items-center justify-center gap-2 rounded-xl border border-white/15 bg-ink-950/90 px-3 py-2 text-center text-sm text-white/85;
+}
+
+.preview-error {
+  @apply flex-col border-signal-amber/20 px-4 py-3;
+}
+
+.preview-error > svg {
+  @apply text-amber-200;
+}
+
+.preview-stop {
+  @apply absolute right-2.5 top-2.5 bg-ink-950/80 px-2.5 py-1.5 text-xs;
+}
+
+.channel-heading {
+  @apply mb-2.5 flex flex-wrap items-center justify-between gap-2.5;
+}
+
+.channel-tools {
+  @apply flex min-w-0 flex-wrap items-center gap-2;
+}
+
+.channel-search {
+  @apply relative min-w-0 max-w-full flex-1 sm:min-w-[216px];
+}
+
+.channel-search svg {
+  @apply pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-white/50;
+}
+
+.channel-search input {
+  @apply py-2 pl-8 pr-2 text-xs;
+}
+
+.channel-tools .btn-ghost {
+  @apply px-2.5 text-xs;
+}
+
+.channel-filters {
+  @apply mb-3 flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5;
+}
+
+.channel-filter {
+  @apply inline-flex min-w-fit shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.08] bg-white/[0.035] px-2.5 py-1.5 text-xs text-white/65 transition hover:bg-white/[0.08] hover:text-white;
+}
+
+.channel-filter:focus-visible {
+  outline-offset: -2px;
+}
+
+.channel-filter[aria-pressed='true'] {
+  @apply border-signal-violet/30 bg-signal-violet/[0.13] text-violet-100;
+}
+
+.channel-filter > span:last-child {
+  @apply tabular-nums text-white/50;
+}
+
+.group-filter {
+  @apply max-w-48 min-w-0 cursor-grab select-none active:cursor-grabbing;
+}
+
+.channel-grid {
+  @apply grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 min-[1320px]:grid-cols-6;
+}
+
+.channel-card {
+  @apply relative min-w-0 rounded-[11px] border border-white/[0.09] bg-white/[0.035] transition hover:border-white/20 hover:bg-white/[0.06];
+}
+
+.channel-card-active {
+  @apply border-signal-violet/45 bg-signal-violet/10 hover:border-signal-violet/60 hover:bg-signal-violet/[0.14];
+}
+
+.drop-target {
+  @apply border-signal-violet/80 ring-1 ring-signal-violet/60;
+}
+
+.channel-select {
+  @apply flex h-full w-full min-w-0 flex-col items-start rounded-[inherit] px-2.5 py-2.5 text-left;
+}
+
+.channel-mark {
+  @apply grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full border border-white/10 bg-ink-950/60 text-violet-200/80;
+}
+
+.channel-card[data-tone='mint'] .channel-mark {
+  @apply border-signal-mint/40;
+}
+
+.channel-card[data-tone='amber'] .channel-mark {
+  @apply border-signal-amber/40;
+}
+
+.channel-card[data-tone='rose'] .channel-mark {
+  @apply border-signal-rose/40;
+}
+
+.channel-card-active .channel-mark {
+  @apply border-signal-violet/40;
+}
+
+.channel-mark img {
+  @apply h-full w-full object-contain p-1;
+}
+
+.channel-name {
+  @apply mt-2 w-full truncate text-[13px] font-semibold leading-5 text-white;
+}
+
+.channel-state {
+  @apply mt-0.5 flex max-w-full items-center gap-1.5 text-xs leading-4 text-white/65;
+}
+
+.channel-state .inline-block {
+  @apply shrink-0;
+}
+
+.channel-state[data-tone='mint'] {
+  @apply text-emerald-200;
+}
+
+.channel-state[data-tone='amber'] {
+  @apply text-amber-200;
+}
+
+.channel-state[data-tone='rose'] {
+  @apply text-rose-200;
+}
+
+.channel-count {
+  @apply mt-0.5 text-[11px] tabular-nums leading-4 text-white/60;
+}
+
+.channel-order {
+  @apply absolute right-1.5 top-2 flex items-center gap-1;
+}
+
+.channel-order .icon-btn {
+  @apply h-[22px] w-[22px] rounded-md;
+}
+
+.channel-grip {
+  @apply hidden shrink-0 cursor-grab text-white/45 sm:block;
+}
+
+@media (hover: hover) {
+  .channel-order {
+    @apply opacity-0 transition-opacity;
+  }
+
+  .channel-card:hover .channel-order,
+  .channel-card:focus-within .channel-order {
+    @apply opacity-100;
+  }
+}
+
+.channel-pagination {
+  @apply mt-3 flex items-center justify-between gap-2 border-t border-white/[0.08] pt-2.5 text-xs text-white/60;
+}
+
+.line-panel {
+  @apply flex min-h-full flex-col;
+}
+
+.line-heading {
+  @apply flex flex-wrap items-start justify-between gap-2.5;
+}
+
+.line-heading .btn-ghost {
+  @apply px-2.5 text-xs;
+}
+
+.line-subtitle {
+  @apply mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-white/75;
+}
+
+.line-subtitle .truncate {
+  @apply max-w-40;
+}
+
+.line-channel-actions {
+  @apply mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.08] pt-2.5 text-xs text-white/55;
+}
+
+.line-channel-actions > span {
+  @apply truncate;
+}
+
+.line-channel-actions .icon-btn {
+  @apply h-7 w-7;
+}
+
+.line-list {
+  @apply relative mb-4 mt-3 grid gap-2.5 pl-4;
+}
+
+.line-list::before {
+  content: '';
+  @apply absolute bottom-4 left-1 top-4 w-px bg-white/[0.08];
+}
+
+.line-card {
+  @apply relative min-w-0 rounded-xl border border-white/[0.09] bg-white/[0.045] p-3;
+}
+
+.line-indicator {
+  @apply absolute -left-[19px] top-[14px] grid h-3.5 w-3.5 place-items-center rounded-full border border-white/[0.08] bg-ink-800;
+}
+
+.line-card-heading {
+  @apply flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1;
+}
+
+.line-card-heading h3 {
+  @apply mr-auto min-w-0;
+}
+
+.line-card-heading .badge,
+.line-subtitle .badge {
+  @apply px-2 py-[3px] text-[11px];
+}
+
+.line-address {
+  @apply mt-2 block overflow-x-auto whitespace-nowrap rounded-md border border-white/[0.09] bg-ink-950/45 px-2.5 py-1.5 font-mono text-[11px] leading-5 text-white/80;
+}
+
+.line-error {
+  @apply mt-2 break-words text-xs leading-5 text-rose-200;
+}
+
+.line-card-footer {
+  @apply mt-2.5 flex flex-wrap items-center justify-between gap-2;
+}
+
+.line-reading {
+  @apply min-w-0 text-[11px] leading-4 text-white/65;
+}
+
+.line-reading strong {
+  @apply mr-0.5 text-base font-semibold leading-none tabular-nums text-white;
+}
+
+.line-card[data-tone='mint'] .line-reading strong {
+  @apply text-emerald-200;
+}
+
+.line-reading small {
+  @apply text-[11px] font-medium;
+}
+
+.line-reading-time {
+  @apply mt-0.5 text-white/55;
+}
+
+.line-actions {
+  @apply flex shrink-0 items-center gap-1;
+}
+
+.line-actions .icon-btn {
+  @apply h-[26px] w-[26px] rounded-md;
+}
+
+.line-actions button[role='switch'] {
+  @apply mr-1;
+}
+
+.line-empty {
+  @apply my-4 rounded-lg border border-dashed border-white/15 px-3 py-5 text-center text-sm text-white/60;
+}
+
+.patrol-card {
+  @apply mt-auto rounded-[11px] border border-white/[0.08] bg-ink-950/30 p-3;
+}
+
+.patrol-card h3 {
+  @apply flex items-center gap-2 text-xs font-medium text-white/80;
+}
+
+.patrol-card h3 svg {
+  @apply text-emerald-200;
+}
+
+.patrol-bar {
+  @apply mb-2.5 mt-2.5 flex h-1.5 overflow-hidden rounded-full bg-white/[0.06];
+}
+
+.patrol-bar span {
+  flex-basis: 0;
+}
+
+.patrol-legend,
+.patrol-timing {
+  @apply flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-white/65;
+}
+
+.patrol-legend > span {
+  @apply flex items-center gap-1.5 whitespace-nowrap tabular-nums;
+}
+
+.patrol-timing {
+  @apply mt-2 border-t border-white/[0.08] pt-2;
+}
+
+.patrol-empty {
+  @apply mt-2 text-xs text-white/60;
+}
