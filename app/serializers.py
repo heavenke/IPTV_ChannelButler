@@ -39,7 +39,7 @@ def source_dict(source: Source, channel_count: int = 0, program_count: int = 0) 
         "schedule_enabled": source.schedule_enabled,
         "interval_minutes": source.interval_minutes,
         "merge_priority": source.merge_priority,
-        "config": source.config or {},
+        "config": {} if source.provider == "gdct_iptv" else (source.config or {}),
         "is_builtin": source.is_builtin,
         "last_run_at": iso(source.last_run_at),
         "last_status": source.last_status,

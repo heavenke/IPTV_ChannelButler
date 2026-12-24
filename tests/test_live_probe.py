@@ -1103,7 +1103,7 @@ class LiveProbeTests(unittest.IsolatedAsyncioTestCase):
             ("   ", "invalid", "链接为空"),
             ("ftp://example.com/live.m3u8", "unsupported", "ftp"),
             ("rtmp://example.com/live", "unsupported", "rtmp"),
-            ("not a url", "unsupported", "http/https"),
+            ("not a url", "unsupported", "HTTP、HTTPS 和 RTSP"),
             ("http://", "invalid", "缺少主机名"),
             ("http://example.com:not-a-port/live", "invalid", "端口"),
         ]

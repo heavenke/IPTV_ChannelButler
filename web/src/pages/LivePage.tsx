@@ -917,7 +917,7 @@ export default function LivePage() {
                     setSourceUrl(event.target.value)
                     setProbeSnapshot(null)
                   }}
-                  placeholder="https://example.com/live.m3u8"
+                  placeholder="可填写 HTTP、HTTPS 或 RTSP 地址"
                   autoFocus
                 />
               </label>
@@ -978,6 +978,10 @@ export default function LivePage() {
           open={channelDialogOpen}
           channel={editingChannel}
           groups={groups}
+          onMerged={(channel) => {
+            setSearch('')
+            selectChannel(channel.id)
+          }}
           onClose={() => {
             setChannelDialogOpen(false)
             setEditingChannel(null)

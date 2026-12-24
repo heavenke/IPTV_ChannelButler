@@ -213,12 +213,12 @@ class TaskManager:
                     raise ValueError("采集任务缺少节目源")
                 await logger.log("system", f"执行任务 #{task_id} · {source_name}", "info")
                 stats = await self.collection.run_source(task_id, source_id, logger)
-                if stats.get("programs", 0) == 0 and stats.get("errors", 0) > 0:
-                    status = "failed"
-                    error = "上游请求异常且没有可用节目"
-                elif stats.get("programs", 0) == 0:
-                    status = "success"
-                    await logger.log("task", "本次采集没有产生可写入的节目", "warn")
+                if not stats.get("iptv_catalogue") and stats.get("programs", 0) == 0:
+                    if stats.get("errors", 0) > 0:
+                        status = "failed"
+                        error = "上游请求异常且没有可用节目"
+                    else:
+                        await logger.log("task", "本次采集没有产生可写入的节目", "warn")
             elif task_type == "all":
                 async with SessionLocal() as session:
                     sources = (
@@ -265,7 +265,7 @@ class TaskManager:
                             aggregate[key] = int(aggregate.get(key, 0)) + int(
                                 source_stats.get(key, 0)
                             )
-                        if source_stats.get("programs", 0) > 0:
+                        if source_stats.get("programs", 0) > 0 or source_stats.get("iptv_catalogue", 0) > 0:
                             successes += 1
                         else:
                             failures += 1

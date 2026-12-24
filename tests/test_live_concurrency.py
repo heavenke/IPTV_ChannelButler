@@ -14,7 +14,7 @@ class HostConcurrencyLimiterTests(unittest.IsolatedAsyncioTestCase):
 
         async def worker() -> None:
             nonlocal active, peak
-            async with limiter.slot("http://gateway.example.test:32078/udp/1"):
+            async with limiter.slot("http://gateway.example.test:32051/udp/1"):
                 active += 1
                 peak = max(peak, active)
                 await asyncio.sleep(0.03)

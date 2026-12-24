@@ -38,6 +38,8 @@ from dataclasses import dataclass
 from typing import NoReturn
 from urllib.parse import urljoin, urlsplit
 
+from .live_rtsp import LIVE_SCHEMES, RtspError, RtspUnavailable, is_rtsp, live_url, rtsp_stream
+
 import httpx
 
 # 成功结果的 kind。
@@ -243,6 +245,9 @@ async def probe_live_url(
     except _ProbeError as exc:
         return _failure_result(exc, started, bytes_read=0)
 
+    if is_rtsp(target):
+        return await _probe_rtsp(target, timeout_value, started)
+
     state = _ProbeState(deadline=started + timeout_value, timeout=timeout_value)
     owns_client = client is None
     active_client = client
@@ -283,6 +288,19 @@ async def probe_live_url(
                 await active_client.aclose()
 
 
+async def _probe_rtsp(url: str, timeout: float, started: float) -> ProbeResult:
+    try:
+        async with rtsp_stream(url, timeout) as (prefix, _):
+            return ProbeResult(True, KIND_DIRECT, None, _elapsed_ms(started), None, "video/mp2t", None, len(prefix))
+    except TimeoutError:
+        error = _ProbeError(KIND_TIMEOUT, "RTSP 线路读取超时")
+    except RtspUnavailable as exc:
+        error = _ProbeError(KIND_UNSUPPORTED, str(exc))
+    except (RtspError, ValueError):
+        error = _ProbeError(KIND_NETWORK, "RTSP 线路未返回可用的音视频数据")
+    return _failure_result(error, started, bytes_read=0)
+
+
 def _failure_result(error: _ProbeError, started: float, *, bytes_read: int) -> ProbeResult:
     return ProbeResult(
         ok=False,
@@ -315,12 +333,16 @@ def _normalize_url(raw: object) -> str:
         raise _ProbeError(KIND_INVALID, "链接格式无效，无法解析主机名或端口") from exc
 
     scheme = parts.scheme.lower()
-    if scheme not in ("http", "https"):
+    if scheme not in LIVE_SCHEMES:
         if scheme:
-            raise _ProbeError(KIND_UNSUPPORTED, f"仅支持 http/https 链接（当前协议：{scheme}）")
-        raise _ProbeError(KIND_UNSUPPORTED, "仅支持 http/https 链接（链接缺少协议头）")
+            raise _ProbeError(KIND_UNSUPPORTED, f"支持 HTTP、HTTPS 和 RTSP 链接（当前协议：{scheme}）")
+        raise _ProbeError(KIND_UNSUPPORTED, "支持 HTTP、HTTPS 和 RTSP 链接（链接缺少协议头）")
     if not parts.netloc or not hostname:
         raise _ProbeError(KIND_INVALID, "链接格式无效：缺少主机名")
+    try:
+        live_url(text)
+    except ValueError as exc:
+        raise _ProbeError(KIND_INVALID, "直播链接格式无效") from exc
     return text
 
 

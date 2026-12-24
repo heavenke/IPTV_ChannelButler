@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from ..database import SessionLocal
 from ..models import Setting, Source, User
 from .collection import utcnow
+from .iptv_collection import IPTV_PROVIDER
 from .tasks import TaskManager
 
 
@@ -80,24 +81,17 @@ class Scheduler:
                     cleanup_row.value = value
                 await session.commit()
 
-            if scheduler_enabled:
-                sources = (
-                    await session.execute(
-                        select(Source).where(
-                            Source.enabled.is_(True),
-                            Source.schedule_enabled.is_(True),
-                        )
-                    )
-                ).scalars().all()
-                for source in sources:
-                    if source.next_run_at is None:
-                        source.next_run_at = now + timedelta(
-                            minutes=max(1, source.interval_minutes)
-                        )
-                        await session.commit()
-                        continue
-                    if source.next_run_at <= now:
-                        due_source_ids.append(source.id)
+            query = select(Source).where(Source.enabled.is_(True), Source.schedule_enabled.is_(True))
+            if not scheduler_enabled:
+                query = query.where(Source.provider == IPTV_PROVIDER)
+            sources = (await session.scalars(query)).all()
+            for source in sources:
+                if source.next_run_at is None:
+                    source.next_run_at = now + timedelta(minutes=max(1, source.interval_minutes))
+                    await session.commit()
+                    continue
+                if source.next_run_at <= now:
+                    due_source_ids.append(source.id)
 
             live_enabled_row = await session.get(Setting, "live_check_enabled")
             live_enabled = bool(live_enabled_row.value) if live_enabled_row else True
@@ -136,12 +130,11 @@ class Scheduler:
                 await self.tasks.enqueue_live_check("schedule")
             except Exception:
                 pass
-        if scheduler_enabled:
-            for source_id in due_source_ids:
-                try:
-                    await self.tasks.enqueue_source(source_id, "schedule")
-                except ValueError:
-                    continue
+        for source_id in due_source_ids:
+            try:
+                await self.tasks.enqueue_source(source_id, "schedule")
+            except ValueError:
+                continue
 
 
 scheduler: Scheduler | None = None

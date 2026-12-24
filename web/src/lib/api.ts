@@ -5,7 +5,10 @@ import type {
   ChannelLogo,
   Dashboard,
   DatabaseBackend,
+  IptvSettings,
+  IptvSettingsWrite,
   LiveChannel,
+  LiveChannelMergeTarget,
   LiveImportEvent,
   LiveImportJobSnapshot,
   LiveGroup,
@@ -20,16 +23,20 @@ import type {
   TaskLog,
 } from './types'
 
+export class LiveChannelNameConflict extends Error {
+  constructor(message: string, readonly target: LiveChannelMergeTarget) {
+    super(message)
+  }
+}
+
 async function checked(response: Response): Promise<Response> {
   if (response.ok) return response
-  let message = `请求失败 (${response.status})`
-  try {
-    const payload = await response.json()
-    if (typeof payload.detail === 'string') message = payload.detail
-  } catch {
-    // A reverse proxy may return an HTML error page.
+  const detail = (await response.json().catch(() => null))?.detail
+  const fallback = `请求失败 (${response.status})`
+  if (response.status === 409 && detail?.code === 'live_channel_name_conflict' && detail.target) {
+    throw new LiveChannelNameConflict(detail.message || fallback, detail.target)
   }
-  throw new Error(message)
+  throw new Error(typeof detail === 'string' ? detail : fallback)
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -75,6 +82,10 @@ export const api = {
     request<{ ok: boolean }>('/api/auth/password', json('POST', { current_password, new_password })),
 
   dashboard: () => request<Dashboard>('/api/dashboard'),
+  iptvSettings: () => request<IptvSettings>('/api/iptv'),
+  saveIptv: (payload: IptvSettingsWrite) => request<IptvSettings>('/api/iptv', json('PUT', payload)),
+  updateIptvEpg: (enabled: boolean) => request<IptvSettings>('/api/iptv/epg', json('PATCH', { enabled })),
+  runIptv: () => request<{ item: Task; reused: boolean }>('/api/iptv/run', { method: 'POST' }),
   sources: () => request<{ items: Source[] }>('/api/sources'),
   updateSource: (id: number, payload: Partial<Source>) =>
     request<{ item: Source }>(`/api/sources/${id}`, json('PATCH', payload)),
@@ -201,6 +212,7 @@ export const api = {
   },
   createLiveChannel: (payload: {
     name: string
+    source_url?: string
     group_id?: number | null
     logo_id?: number | null
     enabled?: boolean
@@ -216,6 +228,8 @@ export const api = {
       sort_order?: number
     },
   ) => request<{ item: LiveChannel }>(`/api/live/channels/${id}`, json('PATCH', payload)),
+  mergeLiveChannel: (id: number, payload: { target_id: number; target_name: string }) =>
+    request<{ item: LiveChannel; moved: number; duplicates: number }>(`/api/live/channels/${id}/merge`, json('POST', payload)),
   deleteLiveChannel: (id: number) =>
     request<{ ok: boolean }>(`/api/live/channels/${id}`, { method: 'DELETE' }),
   deleteAllLiveChannels: (includeGroups = false) =>
@@ -280,14 +294,14 @@ export const api = {
       body: form,
     })
     if (!response.ok) {
-      let message = `请求失败 (${response.status})`
+      let message: string | LiveChannelNameConflict = `请求失败 (${response.status})`
       try {
         const data = await response.json()
         if (typeof data.detail === 'string') message = data.detail
       } catch {
         // keep default message
       }
-      throw new Error(message)
+      throw typeof message === 'string' ? new Error(message) : message
     }
     if (!response.body) throw new Error('当前浏览器不支持流式读取导入日志')
     const reader = response.body.getReader()

@@ -8,7 +8,6 @@ from collections import defaultdict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import select
@@ -19,6 +18,7 @@ from ..channel_names import channel_identity
 from ..models import LiveChannel, LiveGroup, LiveSource, Logo
 from .live_concurrency import HostConcurrencyLimiter
 from .live_probe import ProbeResult, probe_live_url
+from .live_rtsp import is_live_url
 from .live_status import recompute_live_status
 
 
@@ -75,18 +75,13 @@ def _clean_url(value: str) -> str:
     return url
 
 
-def _is_http_url(url: str) -> bool:
-    parsed = urlparse(url)
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
-
-
 def _split_txt_urls(value: str) -> list[str]:
     url = value.strip()
     if "#" not in url:
         return [url] if url else []
     parts = [part.strip() for part in url.split("#") if part.strip()]
     if len(parts) > 1 and all(
-        part.startswith(("http://", "https://")) for part in parts
+        is_live_url(_clean_url(part)) for part in parts
     ):
         return parts
     return [url] if url else []
@@ -147,8 +142,8 @@ def _parse_m3u(text: str) -> ParsedPlaylist:
         if not name:
             _warn(warnings, f"第 {line_number} 行：缺少频道名称，已跳过")
             continue
-        if not _is_http_url(url):
-            _warn(warnings, f"第 {line_number} 行：不支持的直播地址（仅支持 http/https），已跳过")
+        if not is_live_url(url):
+            _warn(warnings, f"第 {line_number} 行：不支持的直播地址（支持 HTTP、HTTPS 和 RTSP），已跳过")
             continue
         entries.append(ImportEntry(name=name, group=group, url=url))
 
@@ -190,8 +185,8 @@ def _parse_txt(text: str) -> ParsedPlaylist:
             continue
         for raw_url in urls:
             url = _clean_url(raw_url)
-            if not _is_http_url(url):
-                _warn(warnings, f"第 {line_number} 行：不支持的直播地址（仅支持 http/https），已跳过")
+            if not is_live_url(url):
+                _warn(warnings, f"第 {line_number} 行：不支持的直播地址（支持 HTTP、HTTPS 和 RTSP），已跳过")
                 continue
             entries.append(ImportEntry(name=name, group=current_group, url=url))
     return ParsedPlaylist(format="txt", entries=entries, warnings=warnings)

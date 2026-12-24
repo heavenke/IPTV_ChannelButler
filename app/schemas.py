@@ -72,6 +72,7 @@ class LiveChannelCreate(BaseModel):
     logo_id: int | None = None
     sort_order: int | None = Field(default=None, ge=0)
     enabled: bool = True
+    source_url: str | None = Field(default=None, min_length=8, max_length=4000)
 
 
 class LiveChannelPatch(BaseModel):
@@ -80,6 +81,11 @@ class LiveChannelPatch(BaseModel):
     logo_id: int | None = None
     sort_order: int | None = Field(default=None, ge=0)
     enabled: bool | None = None
+
+
+class LiveChannelMerge(BaseModel):
+    target_id: int = Field(gt=0)
+    target_name: str = Field(min_length=1, max_length=200)
 
 
 class LiveSourceCreate(BaseModel):

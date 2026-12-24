@@ -14,11 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from ..config import channel_icon_dir, logo_upload_dir, rotate_session_secret
 from ..database import Base
-from ..models import Logo, Setting, Task, User, UTCDateTime
+from ..models import Logo, Setting, Source, Task, User, UTCDateTime
+from .iptv_collection import IPTV_PROVIDER, credentials, seal
 from .logo_service import MAX_LOGO_BYTES, sniff_image
 
 BACKUP_FORMAT = "iptv-channelbutler"
-BACKUP_VERSION = 1
+BACKUP_VERSION = 2
+IPTV_TABLES = frozenset({"iptv_live_channels", "iptv_live_groups", "iptv_live_lines", "iptv_live_merges"})
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_EXPANDED_BYTES = 4 * MAX_ARCHIVE_BYTES
 MAX_ROW_BYTES = 2 * 1024 * 1024
@@ -92,6 +94,15 @@ async def write_backup(engine: AsyncEngine, path: Path) -> None:
                                 bundled = directory / filename if directory else None
                                 file = bundled if bundled and bundled.is_file() else logo_upload_dir() / filename
                                 logo_files.append((file, filename))
+                            if table is Source.__table__ and row["provider"] == IPTV_PROVIDER:
+                                config = dict(row["config"])
+                                if "sealed" in config:
+                                    try:
+                                        config["backup_credentials"] = credentials(config)
+                                    except (OSError, ValueError) as exc:
+                                        raise BackupError("无法读取 IPTV 鉴权配置，请重新保存后再备份。") from exc
+                                    del config["sealed"]
+                                    row["config"] = config
                             line = json.dumps(row, ensure_ascii=False, default=_json_default, allow_nan=False)
                             output.write(line.encode("utf-8") + b"\n")
                 for file, filename in logo_files:
@@ -104,31 +115,34 @@ async def write_backup(engine: AsyncEngine, path: Path) -> None:
         raise BackupError("站点数据超过单个备份的大小上限。")
 
 
-def _read_manifest(archive: ZipFile) -> set[str]:
+def _read_manifest(archive: ZipFile) -> tuple[tuple[Table, ...], set[str]]:
     entries = archive.infolist()
     names = {entry.filename for entry in entries}
-    required = {"manifest.json", *(_entry(table) for table in _tables())}
     if (
         len(entries) != len(names) or len(entries) > 20_000
-        or not required.issubset(names)
+        or "manifest.json" not in names
         or sum(entry.file_size for entry in entries) > MAX_EXPANDED_BYTES
         or archive.getinfo("manifest.json").file_size > 16_384
     ):
         raise BackupError("备份结构无效或体积超过上限。")
+    manifest = json.loads(archive.read("manifest.json"))
+    if not isinstance(manifest, dict) or manifest.get("format") != BACKUP_FORMAT:
+        raise BackupError("备份版本与当前系统不兼容。")
+    version = manifest.get("version")
+    tables = _tables()
+    if version == 1:
+        tables = tuple(table for table in tables if table.name not in IPTV_TABLES)
+    if version not in {1, BACKUP_VERSION} or manifest.get("tables") != [table.name for table in tables]:
+        raise BackupError("备份版本与当前系统不兼容。")
+    required = {"manifest.json", *(_entry(table) for table in tables)}
+    if not required.issubset(names):
+        raise BackupError("备份缺少数据库表。")
     images = names - required
     for name in images:
         if not name.startswith("logos/") or archive.getinfo(name).file_size > MAX_LOGO_BYTES:
             raise BackupError("备份包含未知或超限的附件。")
         _filename(name.removeprefix("logos/"))
-    manifest = json.loads(archive.read("manifest.json"))
-    if (
-        not isinstance(manifest, dict)
-        or manifest.get("format") != BACKUP_FORMAT
-        or manifest.get("version") != BACKUP_VERSION
-        or manifest.get("tables") != [table.name for table in _tables()]
-    ):
-        raise BackupError("备份版本与当前系统不兼容。")
-    return images
+    return tables, images
 
 
 def _decode(table: Table, line: bytes) -> dict:
@@ -214,6 +228,18 @@ async def _import_table(conn: AsyncConnection, table: Table, archive: ZipFile, i
                 continue
             if table is Logo.__table__:
                 _restore_logo(archive, images, row)
+            elif table is Source.__table__ and row["provider"] == IPTV_PROVIDER:
+                config = row["config"]
+                if not isinstance(config, dict) or "sealed" in config:
+                    raise BackupError("备份包含无效的 IPTV 鉴权配置。")
+                values = config.pop("backup_credentials", None)
+                if values is not None:
+                    fields = {"account", "password", "mac", "proxy_token"}
+                    if not isinstance(values, dict) or values.keys() - fields or not all(
+                        isinstance(value, str) for value in values.values()
+                    ):
+                        raise BackupError("备份包含无效的 IPTV 鉴权配置。")
+                    config["sealed"] = seal(values)
             elif table is Task.__table__ and row["status"] in {"queued", "running"}:
                 row.update(
                     status="skipped", error="备份恢复，原任务未继续执行",
@@ -230,12 +256,12 @@ async def _import_table(conn: AsyncConnection, table: Table, archive: ZipFile, i
 async def restore_backup(engine: AsyncEngine, path: Path) -> None:
     try:
         with ZipFile(path) as archive:
-            images = _read_manifest(archive)
+            tables, images = _read_manifest(archive)
             async with engine.begin() as conn:
                 await _lock_tables(conn)
                 for table in reversed(_tables()):
                     await conn.execute(table.delete())
-                for table in _tables():
+                for table in tables:
                     await _import_table(conn, table, archive, images)
                 if images or not await conn.scalar(select(User.id).limit(1)):
                     raise BackupError("备份包含未关联的台标或缺少管理员账号。")

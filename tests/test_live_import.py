@@ -72,6 +72,15 @@ bad line
         self.assertEqual(parsed.entries[-1].group, "卫视频道")
         self.assertEqual(len(parsed.warnings), 1)
 
+    def test_rtsp_and_forwarded_http_urls(self) -> None:
+        direct = "rtsp://iptv.example.test:554/live?profile=hd"
+        forwarded = "http://relay.example.test:32051/rtsp/iptv.example.test:554/live?profile=hd"
+        txt = parse_playlist(f"直播,{direct}#{forwarded}")
+        m3u = parse_playlist(f"#EXTM3U\n#EXTINF:-1,直播\n{direct}\n#EXTINF:-1,直播\n{forwarded}")
+        for result in (txt, m3u):
+            self.assertEqual([item.url for item in result.entries], [direct, forwarded])
+            self.assertEqual(result.warnings, [])
+
     def test_decode_gbk_and_utf8_bom(self) -> None:
         text = "央视频道,#genre#\nCCTV1,http://example.test/a\n"
         self.assertEqual(decode_import_bytes(text.encode("gb18030")), text)

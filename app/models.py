@@ -288,3 +288,38 @@ class LiveSource(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     channel: Mapped[LiveChannel] = relationship(back_populates="sources")
+    iptv_line: Mapped[IptvLiveLine | None] = relationship(back_populates="source", passive_deletes=True)
+
+
+class IptvLiveLine(Base):
+    __tablename__ = "iptv_live_lines"
+
+    key: Mapped[str] = mapped_column(String(240), primary_key=True)
+    live_source_id: Mapped[int] = mapped_column(
+        ForeignKey("live_sources.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    catchup_url: Mapped[str | None] = mapped_column(Text)
+    epg_xmltv_id: Mapped[str | None] = mapped_column(String(180))
+
+    source: Mapped[LiveSource] = relationship(back_populates="iptv_line")
+
+
+class IptvLiveMerge(Base):
+    """An explicit destination selected for a managed line, including future refreshes."""
+
+    __tablename__ = "iptv_live_merges"
+
+    line_key: Mapped[str] = mapped_column(String(240), primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("live_channels.id", ondelete="CASCADE"), index=True)
+
+
+class IptvLiveChannel(Base):
+    __tablename__ = "iptv_live_channels"
+
+    channel_id: Mapped[int] = mapped_column(ForeignKey("live_channels.id", ondelete="CASCADE"), primary_key=True)
+
+
+class IptvLiveGroup(Base):
+    __tablename__ = "iptv_live_groups"
+
+    group_id: Mapped[int] = mapped_column(ForeignKey("live_groups.id", ondelete="CASCADE"), primary_key=True)

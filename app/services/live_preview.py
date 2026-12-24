@@ -16,6 +16,8 @@ import httpx
 from fastapi import HTTPException, Response
 from fastapi.responses import StreamingResponse
 
+from .live_rtsp import RtspError, RtspUnavailable, is_rtsp, live_url, read_ts, rtsp_stream
+
 PreviewFormat = Literal["hls", "mpegts", "flv", "native"]
 Resource = tuple[int, int, str, str]
 
@@ -189,6 +191,12 @@ async def _open(
 
 
 async def inspect_preview(source: str) -> PreviewFormat:
+    if is_rtsp(source):
+        try:
+            live_url(source)
+        except ValueError as exc:
+            raise HTTPException(422, "RTSP 直播地址无效") from exc
+        return "mpegts"
     url = _media_url(source)
     try:
         async with asyncio.timeout(15), AsyncExitStack() as stack:
@@ -253,9 +261,48 @@ async def _rewrite_playlist(
     return ("\n".join(lines) + "\n").encode()
 
 
+class _RtspResponse(StreamingResponse):
+    def __init__(self, prefix: bytes, reader: asyncio.StreamReader, stack: AsyncExitStack):
+        self.stack = stack
+
+        async def stream() -> AsyncIterator[bytes]:
+            yield prefix
+            try:
+                while chunk := await read_ts(reader):
+                    yield chunk
+            except TimeoutError:
+                return
+
+        super().__init__(stream(), media_type="video/mp2t", headers=_RESPONSE_HEADERS)
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self.stack.aclose()
+
+
+async def _preview_rtsp(configured: str) -> Response:
+    stack = AsyncExitStack()
+    try:
+        prefix, reader = await stack.enter_async_context(rtsp_stream(configured, 15, preview=True))
+        return _RtspResponse(prefix, reader, stack)
+    except RtspUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except (RtspError, TimeoutError) as exc:
+        raise HTTPException(502, "频道管家无法连接 RTSP 线路或读取视频数据") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "RTSP 直播地址无效") from exc
+
+
 async def preview_media(
     configured: str, user_id: int, source_id: int, token: str | None, range_header: str | None,
 ) -> Response:
+    if is_rtsp(configured):
+        if token:
+            raise HTTPException(404, "RTSP 线路没有 HLS 分片")
+        return await _preview_rtsp(configured)
     source = _media_url(configured)
     target = _media_url(_lookup(token, user_id, source_id, configured)) if token else source
     if range_header and not _RANGE.fullmatch(range_header):

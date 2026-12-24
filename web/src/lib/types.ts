@@ -1,5 +1,50 @@
-export type SourceKind = 'official' | 'custom'
+export type SourceKind = 'official' | 'custom' | 'iptv'
+
+export interface IptvOptions {
+  auth_method: 'pppoe'
+  domain: string
+  port: number
+  fcc: string
+  interval_hours: number
+  schedule_enabled: boolean
+  include_epg: boolean
+  multicast_enabled: boolean
+  multicast_merge: boolean
+  multicast_group: string
+  rtsp_enabled: boolean
+  rtsp_forward: boolean
+  rtsp_merge: boolean
+  rtsp_group: string
+}
+
+export interface IptvSettings {
+  options: IptvOptions
+  account: string
+  mac: string
+  password_configured: boolean
+  proxy_token_configured: boolean
+  credentials_unreadable: boolean
+  configured: boolean
+  next_run_at: string | null
+  last_run_at: string | null
+  catalogue: { channels: number; multicast?: number; rtsp?: number }
+  task: Task | null
+}
+
+export type IptvSettingsWrite = IptvOptions & {
+  account: string
+  mac: string
+  password: string | null
+  proxy_token: string | null
+}
 export type TaskStatus = 'queued' | 'running' | 'success' | 'failed' | 'skipped'
+
+export interface LiveChannelMergeTarget {
+  id: number
+  name: string
+  group_id: number | null
+  group_name: string | null
+}
 
 export interface AuthStatus {
   needs_setup: boolean

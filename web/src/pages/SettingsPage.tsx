@@ -94,7 +94,7 @@ export function SettingsPage() {
     <div>
       <PageHeader
         title="系统设置"
-        description="管理数据库、整站备份、节目采集和管理员账号。"
+        description="管理数据库、整站备份、EPG 自动调度、直播检测和管理员账号。"
       />
 
       <StorageSettings storage={storage.data} failed={storage.isError} retry={() => storage.refetch()} />

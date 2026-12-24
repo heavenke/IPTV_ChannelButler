@@ -101,6 +101,8 @@ async def update_source(
     source = await session.get(Source, source_id)
     if source is None:
         raise HTTPException(status_code=404, detail="节目源不存在")
+    if source.provider == "gdct_iptv":
+        raise HTTPException(status_code=400, detail="请在 IPTV 采集页面修改此来源")
     old_schedule = source.schedule_enabled
     old_interval = source.interval_minutes
     old_enabled = source.enabled

@@ -17,6 +17,7 @@ from .routers import (
     auth,
     catalog,
     epg,
+    iptv,
     live,
     live_preview,
     logos,
@@ -89,6 +90,7 @@ app.include_router(catalog.router)
 app.include_router(settings_router.router)
 app.include_router(system.router)
 app.include_router(epg.router)
+app.include_router(iptv.router)
 app.include_router(live.router)
 app.include_router(live.public_router)
 app.include_router(live_preview.router)

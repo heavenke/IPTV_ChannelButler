@@ -25,6 +25,7 @@ const sections = [
     pages: [
       { to: '/live', label: '直播源管理' },
       { to: '/live/distribution', label: '直播分发' },
+      { to: '/live/iptv', label: 'IPTV 采集' },
     ],
   },
   {

@@ -10,6 +10,7 @@ import { LoginPage, SetupPage } from './pages/AuthPages'
 import { ChannelsPage } from './pages/ChannelsPage'
 import { DistributionPage } from './pages/DistributionPage'
 import { LiveDistributionPage } from './pages/LiveDistributionPage'
+import { IptvPage } from './pages/IptvPage'
 import { LogoDistributionPage } from './pages/LogoDistributionPage'
 import { LogosPage } from './pages/LogosPage'
 import { OverviewPage } from './pages/OverviewPage'
@@ -87,6 +88,7 @@ export function App() {
           )}
         />
         <Route path="live/distribution" element={<LiveDistributionPage />} />
+        <Route path="live/iptv" element={<IptvPage />} />
         <Route path="logos" element={<LogosPage />} />
         <Route path="logos/distribution" element={<LogoDistributionPage />} />
         <Route path="settings" element={<SettingsPage />} />

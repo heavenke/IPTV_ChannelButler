@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
@@ -13,9 +12,10 @@ from sqlalchemy.orm import selectinload
 
 from ..database import SessionLocal, get_session
 from ..deps import require_user
-from ..models import LiveChannel, LiveGroup, LiveSource, Logo, Task
+from ..models import IptvLiveLine, IptvLiveMerge, LiveChannel, LiveGroup, LiveSource, Logo, Source, Task
 from ..schemas import (
     LiveChannelCreate,
+    LiveChannelMerge,
     LiveChannelPatch,
     LiveChannelReorder,
     LiveGroupCreate,
@@ -26,6 +26,7 @@ from ..schemas import (
     LiveSourcePatch,
 )
 from ..serializers import iso, task_dict
+from ..services.iptv_collection import IPTV_SOURCE_KEY, remember_channel_name
 from ..services.live_health import apply_probe_result, check_source
 from ..services.live_import import (
     MAX_IMPORT_BYTES,
@@ -41,6 +42,7 @@ from ..services.live_import_jobs import (
 )
 from ..services.live_playlist import build_m3u, build_txt, live_distribution_enabled
 from ..services.live_probe import ProbeResult, probe_live_url
+from ..services.live_rtsp import is_live_url
 from ..services.live_status import channel_has_alive_source, recompute_live_status
 from ..services.tasks import task_manager
 
@@ -66,9 +68,8 @@ def _validate_url(value: str) -> str:
     url = (value or "").strip()
     if len(url) > 4000:
         raise HTTPException(status_code=422, detail="直播源地址过长")
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(status_code=422, detail="直播源地址必须是有效的 http/https URL")
+    if not is_live_url(url):
+        raise HTTPException(status_code=422, detail="请输入有效的 HTTP、HTTPS 或 RTSP 直播地址")
     return url
 
 
@@ -212,6 +213,7 @@ async def _ensure_channel_name(
     name: str,
     group_id: int | None,
     exclude_id: int | None = None,
+    offer_merge: bool = False,
 ) -> None:
     conditions = [func.lower(LiveChannel.name) == name.casefold()]
     if group_id is None:
@@ -220,11 +222,21 @@ async def _ensure_channel_name(
         conditions.append(LiveChannel.group_id == group_id)
     if exclude_id is not None:
         conditions.append(LiveChannel.id != exclude_id)
-    exists = (
-        await session.execute(select(LiveChannel.id).where(*conditions))
+    match = (
+        await session.execute(select(LiveChannel.id, LiveChannel.name, LiveGroup.name)
+                              .outerjoin(LiveGroup, LiveChannel.group_id == LiveGroup.id)
+                              .where(*conditions).order_by(LiveChannel.sort_order, LiveChannel.id).limit(1))
     ).first()
-    if exists is not None:
-        raise HTTPException(status_code=409, detail=f"同一分组下已存在频道「{name}」")
+    if match is not None:
+        message = f"同一分组下已存在频道「{name}」"
+        if offer_merge:
+            item_id, target_name, group_name = match
+            raise HTTPException(status_code=409, detail={
+                "code": "live_channel_name_conflict",
+                "message": message,
+                "target": {"id": item_id, "name": target_name, "group_id": group_id, "group_name": group_name},
+            })
+        raise HTTPException(status_code=409, detail=message)
 
 
 async def _next_group_sort_order(session: AsyncSession) -> int:
@@ -441,6 +453,17 @@ async def list_channels(
     }
 
 
+async def _detect_required_source(url: str) -> ProbeResult:
+    try:
+        result = await probe_live_url(url)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail="直播源检测失败") from exc
+    if not result.ok:
+        message = result.error or "直播源不可用"
+        raise HTTPException(status_code=422, detail=f"直播源不可用：{message}")
+    return result
+
+
 @router.post("/channels")
 async def create_channel(
     payload: LiveChannelCreate,
@@ -453,6 +476,8 @@ async def create_channel(
     if logo_selected and payload.logo_id is not None and await session.get(Logo, payload.logo_id) is None:
         raise HTTPException(status_code=404, detail="台标不存在")
     await _ensure_channel_name(session, name, payload.group_id)
+    url = _validate_url(payload.source_url) if payload.source_url is not None else None
+    result = await _detect_required_source(url) if url else None
     channel = LiveChannel(
         name=name,
         group_id=payload.group_id,
@@ -466,6 +491,11 @@ async def create_channel(
     )
     session.add(channel)
     await session.flush()
+    if url is not None and result is not None:
+        source = LiveSource(channel_id=channel.id, url=url)
+        apply_probe_result(source, result)
+        session.add(source)
+        await session.flush()
     await recompute_live_status(session)
     await session.commit()
     channel = await _load_channel(session, channel.id)
@@ -490,9 +520,14 @@ async def patch_channel(
             raise HTTPException(status_code=404, detail="频道分组不存在")
     target_name = _clean_name(payload.name, "频道名称", 200) if payload.name is not None else channel.name
     if target_name != channel.name or target_group_id != channel.group_id:
-        await _ensure_channel_name(session, target_name, target_group_id, exclude_id=channel.id)
+        await _ensure_channel_name(
+            session, target_name, target_group_id, exclude_id=channel.id,
+            offer_merge=target_group_id == channel.group_id,
+        )
 
     if payload.name is not None:
+        if target_name != channel.name:
+            await remember_channel_name(session, channel.id, target_name)
         channel.name = target_name
     if "group_id" in payload.model_fields_set:
         group_changed = target_group_id != channel.group_id
@@ -512,6 +547,87 @@ async def patch_channel(
     channel = await _load_channel(session, channel.id)
     assert channel is not None
     return {"item": _channel_dict(channel)}
+
+
+@router.post("/channels/{channel_id}/merge")
+async def merge_channel(
+    channel_id: int,
+    payload: LiveChannelMerge,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    if channel_id == payload.target_id:
+        raise HTTPException(status_code=422, detail="请选择另一个频道作为合并目标")
+
+    # IPTV sync takes the same lock before editing managed live sources.
+    await session.scalar(select(Source.id).where(Source.key == IPTV_SOURCE_KEY).with_for_update())
+    channel_ids = (channel_id, payload.target_id)
+    channels = {item.id: item for item in (await session.scalars(
+        select(LiveChannel).where(LiveChannel.id.in_(channel_ids)).order_by(LiveChannel.id).with_for_update()
+    )).all()}
+    target = channels.get(payload.target_id)
+    original = channels.get(channel_id)
+    if original is None or target is None:
+        raise HTTPException(status_code=404, detail="原频道或合并目标已不存在")
+    if original.group_id != target.group_id:
+        raise HTTPException(status_code=409, detail="只能合并同一分组内的频道")
+    if target.name != payload.target_name:
+        raise HTTPException(status_code=409, detail="合并目标已改名，请重新保存以确认目标")
+
+    sources = (await session.scalars(select(LiveSource).options(selectinload(LiveSource.iptv_line))
+                                    .where(LiveSource.channel_id.in_(channel_ids))
+                                    .order_by(LiveSource.sort_order, LiveSource.id))).all()
+    keys = {item.iptv_line.key for item in sources if item.iptv_line}
+    placements = {item.line_key: item for item in (await session.scalars(select(IptvLiveMerge).where(
+        (IptvLiveMerge.channel_id == channel_id) | IptvLiveMerge.line_key.in_(keys),
+    ))).all()}
+    for placement in placements.values():
+        placement.channel_id = target.id
+    for key in keys - placements.keys():
+        session.add(IptvLiveMerge(line_key=key, channel_id=target.id))
+
+    def delivery(item: LiveSource):
+        return item.url, item.iptv_line.catchup_url if item.iptv_line else None
+
+    occupied = {}
+    next_order = 1
+    for item in sources:
+        if item.channel_id == target.id:
+            signature = delivery(item)
+            current = occupied.get(signature)
+            if current is None or (current.iptv_line and not item.iptv_line):
+                occupied[signature] = item
+            next_order = max(next_order, item.sort_order + 1)
+
+    moved_ids = set()
+    discarded_ids = []
+    for item in sources:
+        if item.channel_id != channel_id:
+            continue
+        signature = delivery(item)
+        duplicate = occupied.get(signature)
+        if duplicate:
+            if duplicate.iptv_line and not item.iptv_line:
+                discarded_ids.append(duplicate.id)
+                item.sort_order = duplicate.sort_order
+            else:
+                discarded_ids.append(item.id)
+                continue
+        else:
+            item.sort_order = next_order
+            next_order += 1
+        item.channel_id = target.id
+        occupied[signature] = item
+        moved_ids.add(item.id)
+
+    await session.flush()
+    await session.execute(delete(IptvLiveLine).where(IptvLiveLine.live_source_id.in_(discarded_ids)))
+    await session.execute(delete(LiveSource).where(LiveSource.id.in_(discarded_ids)))
+    await session.execute(delete(LiveChannel).where(LiveChannel.id == channel_id))
+    await recompute_live_status(session)
+    await session.commit()
+    merged = await _load_channel(session, payload.target_id)
+    assert merged is not None
+    return {"item": _channel_dict(merged), "moved": len(moved_ids.difference(discarded_ids)), "duplicates": len(discarded_ids)}
 
 
 @router.delete("/channels")
@@ -710,13 +826,7 @@ async def create_source(
     if duplicate is not None:
         raise HTTPException(status_code=409, detail="该频道已存在相同的直播源地址")
 
-    try:
-        result = await probe_live_url(url)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"直播源检测失败：{exc}") from exc
-    if not result.ok:
-        message = result.error or "直播源不可用"
-        raise HTTPException(status_code=422, detail=f"直播源不可用：{message}")
+    result = await _detect_required_source(url)
 
     source = LiveSource(
         channel_id=channel.id,
@@ -807,6 +917,8 @@ async def check_one_source(
     source = await session.get(LiveSource, source_id)
     if source is None:
         raise HTTPException(status_code=404, detail="直播源不存在")
+    if await session.scalar(select(IptvLiveLine.key).where(IptvLiveLine.live_source_id == source_id)):
+        raise HTTPException(status_code=409, detail="此线路由 IPTV 采集刷新，请在 IPTV 采集页面运行采集")
     try:
         result = await check_source(session, source)
     except Exception as exc:  # noqa: BLE001

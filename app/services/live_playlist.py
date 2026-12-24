@@ -36,7 +36,7 @@ async def _load_channels(session: AsyncSession) -> list[LiveChannel]:
             .options(
                 selectinload(LiveChannel.group),
                 selectinload(LiveChannel.logo),
-                selectinload(LiveChannel.sources),
+                selectinload(LiveChannel.sources).selectinload(LiveSource.iptv_line),
             )
             .order_by(LiveChannel.id)
         )
@@ -124,7 +124,8 @@ async def build_m3u(
         channels, only_alive=only_alive, group_id=group_id
     )
     base = base_url.rstrip("/")
-    lines = ["#EXTM3U"]
+    uses_iptv_epg = any(source.iptv_line and source.iptv_line.epg_xmltv_id for _, _, sources in selected for source in sources)
+    lines = [f'#EXTM3U x-tvg-url="{_attr(base)}/api/epg/xmltv.xml"' if uses_iptv_epg else "#EXTM3U"]
     for channel, group, sources in selected:
         group_title = group.name if group is not None else "未分组"
         logo_attr = ""
@@ -132,10 +133,13 @@ async def build_m3u(
             logo_name = quote(channel.logo.name, safe="")
             logo_attr = f' tvg-logo="{_attr(base)}/logo/{logo_name}.png"'
         for source in sources:
+            iptv = source.iptv_line
+            tvg_id = iptv.epg_xmltv_id if iptv and iptv.epg_xmltv_id else f"live-{channel.id}"
+            catchup = f' catchup="default" catchup-source="{_attr(iptv.catchup_url)}"' if iptv and iptv.catchup_url else ""
             lines.append(
-                f'#EXTINF:-1 tvg-id="live-{channel.id}" '
+                f'#EXTINF:-1 tvg-id="{_attr(tvg_id)}" '
                 f'tvg-name="{_attr(channel.name)}"{logo_attr} '
-                f'group-title="{_attr(group_title)}",{channel.name}'
+                f'group-title="{_attr(group_title)}"{catchup},{channel.name}'
             )
             lines.append(source.url)
     return "\n".join(lines) + "\n"

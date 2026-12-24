@@ -292,7 +292,7 @@ export function ImportLiveDialog({ onClose }: { onClose: () => void }) {
         ? '后台逐条检测线路，检测结果会显示在下方日志中。'
         : phase === 'error'
           ? '可以查看下方日志，或返回修改后重试。'
-          : '支持 TXT 与 M3U。自动解析频道与分组；已存在的频道会合入并追加新线路，重复地址会跳过。'
+          : '支持 TXT 和 M3U，线路可使用 HTTP、HTTPS 或 RTSP。已有频道会追加新线路，重复地址会跳过。'
 
   return (
     <Modal open onClose={close} title={title} description={description} width="max-w-2xl">
@@ -462,7 +462,7 @@ export function ImportLiveDialog({ onClose }: { onClose: () => void }) {
                 className="field min-h-[190px] resize-y font-mono text-xs leading-5"
                 value={text}
                 onChange={(event) => setText(event.target.value)}
-                placeholder={`示例：\n央视频道,#genre#\nCCTV-1,https://example.com/cctv1.m3u8\n\n或 M3U：\n#EXTM3U\n#EXTINF:-1 group-title="央视频道",CCTV-1\nhttps://example.com/cctv1.m3u8`}
+                placeholder={`示例：\n央视频道,#genre#\nCCTV-1,rtsp://iptv.example.net:554/live\n\n或 M3U：\n#EXTM3U\n#EXTINF:-1 group-title="央视频道",CCTV-1\nhttps://example.com/cctv1.m3u8`}
               />
             </div>
           )}

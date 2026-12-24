@@ -5,9 +5,9 @@ import { toast } from 'sonner'
 import { clsx } from 'clsx'
 import { Modal, Spinner, Toggle } from './ui'
 import { LogoPicker } from './LogoPicker'
-import { api } from '../lib/api'
+import { api, LiveChannelNameConflict } from '../lib/api'
 import { allowDragOver, readDragId, writeDragId } from '../lib/drag'
-import type { LiveChannel, LiveGroup, LiveSource } from '../lib/types'
+import type { LiveChannel, LiveChannelMergeTarget, LiveGroup, LiveSource } from '../lib/types'
 
 function invalidateLive(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ['live-groups'] })
@@ -398,21 +398,27 @@ export function ChannelEditorDialog({
   channel,
   groups,
   onClose,
+  onMerged,
 }: {
   open: boolean
   channel: LiveChannel | null
   groups: LiveGroup[]
   onClose: () => void
+  onMerged: (channel: LiveChannel) => void
 }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
   const [groupId, setGroupId] = useState<number | null>(null)
   const [logoId, setLogoId] = useState<number | null>(null)
   const [enabled, setEnabled] = useState(true)
+  const [sourceUrl, setSourceUrl] = useState('')
+  const [mergeTarget, setMergeTarget] = useState<LiveChannelMergeTarget | null>(null)
 
   useEffect(() => {
     if (!open) return
     setName(channel?.name || '')
+    setSourceUrl('')
+    setMergeTarget(null)
     setGroupId(channel?.group_id ?? null)
     setLogoId(channel?.logo_id ?? null)
     setEnabled(channel?.enabled ?? true)
@@ -427,15 +433,38 @@ export function ChannelEditorDialog({
         enabled,
       }
       if (channel) return api.updateLiveChannel(channel.id, payload)
-      return api.createLiveChannel(payload)
+      return api.createLiveChannel({ ...payload, source_url: sourceUrl.trim() || undefined })
     },
     onSuccess: () => {
       invalidateLive(queryClient)
       toast.success(channel ? '频道已更新' : '频道已创建')
       onClose()
     },
+    onError: (error: Error) => {
+      if (channel && error instanceof LiveChannelNameConflict) {
+        setMergeTarget(error.target)
+      } else toast.error(error.message)
+    },
+  })
+
+  const merge = useMutation({
+    mutationFn: (target: LiveChannelMergeTarget) => {
+      if (!channel) throw new Error('原频道不存在')
+      return api.mergeLiveChannel(channel.id, { target_id: target.id, target_name: target.name })
+    },
+    onSuccess: ({ item, moved, duplicates }) => {
+      invalidateLive(queryClient)
+      toast.success(`已合并到「${item.name}」，移入 ${moved} 条线路${duplicates ? `，去重 ${duplicates} 条` : ''}`)
+      onMerged(item)
+      onClose()
+    },
     onError: (error: Error) => toast.error(error.message),
   })
+  const busy = save.isPending || merge.isPending
+
+  const cancelMerge = () => {
+    if (!busy) setMergeTarget(null)
+  }
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -443,12 +472,12 @@ export function ChannelEditorDialog({
     save.mutate()
   }
 
-  return (
+  return (<>
     <Modal
       open={open}
       onClose={onClose}
       title={channel ? '编辑频道' : '新建频道'}
-      description="频道至少需要一条直播线路才会进入分发；没有可用线路时会被自动暂时禁用。"
+      description="频道有可用线路时才能进入分发。"
     >
       <form className="space-y-4" onSubmit={submit}>
         <div>
@@ -480,6 +509,19 @@ export function ChannelEditorDialog({
             ))}
           </select>
         </div>
+        {!channel && (
+          <label className="block">
+            <span className="field-label">首条直播线路（可选）</span>
+            <input
+              className="field"
+              value={sourceUrl}
+              maxLength={4000}
+              onChange={(event) => setSourceUrl(event.target.value)}
+              placeholder="可填写 HTTP、HTTPS 或 RTSP 地址"
+            />
+            <span className="mt-1 block text-xs text-white/50">填写后，检测通过才会创建频道和线路。</span>
+          </label>
+        )}
         <div>
           <label className="field-label">频道台标（可选）</label>
           <LogoPicker value={logoId} onChange={setLogoId} />
@@ -502,7 +544,16 @@ export function ChannelEditorDialog({
         </div>
       </form>
     </Modal>
-  )
+    <Modal open={Boolean(mergeTarget)} onClose={cancelMerge} title="合并频道" width="max-w-md"
+      description={mergeTarget ? `当前分组「${mergeTarget.group_name || '未分组'}」已存在「${mergeTarget.name}」。是否将「${channel?.name}」的线路合并到该频道？` : undefined}>
+      <div className="flex flex-wrap justify-end gap-2.5">
+        <button type="button" className="btn-ghost" onClick={cancelMerge} disabled={busy}>取消</button>
+        <button type="button" className="btn-signal" disabled={!mergeTarget || busy} onClick={() => mergeTarget && merge.mutate(mergeTarget)}>
+          {merge.isPending && <Spinner />}确认合并
+        </button>
+      </div>
+    </Modal>
+  </>)
 }
 
 export function SourceEditorDialog({
@@ -572,7 +623,7 @@ export function SourceEditorDialog({
             className="field font-mono text-xs"
             value={url}
             onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://example.com/live.m3u8"
+            placeholder="可填写 HTTP、HTTPS 或 RTSP 地址"
           />
         </div>
         <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3">

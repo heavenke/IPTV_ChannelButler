@@ -3,6 +3,8 @@
 .env
 .env.*
 secrets
+FnDeveloperCert
+**/FnDeveloperCert
 .github
 packaging
 tests

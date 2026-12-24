@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ from app.config import get_session_secret, settings
 from app.database import Base, open_engine, sqlite_url
 from app.models import Channel, LiveChannel, LiveSource, Logo, Program, Setting, Source, User
 from app.services import logo_service, site_backup
+from app.services.iptv_collection import IPTV_PROVIDER, IPTV_SOURCE_KEY, credentials, seal
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fixture"
@@ -108,3 +110,38 @@ class SiteBackupTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await conn.scalar(select(LiveSource.id)), 11)
         async with self.origin.connect() as conn:
             self.assertEqual(await conn.scalar(select(Program.id)), 9)
+
+    async def test_iptv_credentials_restore_across_installations(self) -> None:
+        await self.seed()
+        values = {"account": "fixture", "password": "example-only", "mac": "00:11:22:33:44:55"}
+        encrypted = seal(values)
+        async with self.origin.begin() as conn:
+            await conn.execute(Source.__table__.insert().values(
+                key=IPTV_SOURCE_KEY, kind="iptv", provider=IPTV_PROVIDER, name="IPTV",
+                config={"options": {"port": 32051}, "sealed": encrypted},
+            ))
+        archive = await self.export()
+        with patch.object(settings, "data_dir", str(self.root / "fresh")):
+            await site_backup.restore_backup(self.target, archive)
+            async with self.target.connect() as conn:
+                config = await conn.scalar(select(Source.config).where(Source.provider == IPTV_PROVIDER))
+            self.assertNotEqual(config["sealed"], encrypted)
+            self.assertNotIn("backup_credentials", config)
+            self.assertEqual(credentials(config), values)
+            self.assertEqual(config["options"]["port"], 32051)
+
+    async def test_restores_2_1_0_archives(self) -> None:
+        await self.seed()
+        current = await self.export()
+        legacy = self.root / "legacy.zip"
+        with ZipFile(current) as origin, ZipFile(legacy, "w") as output:
+            manifest = json.loads(origin.read("manifest.json"))
+            manifest["version"] = 1
+            manifest["tables"] = [name for name in manifest["tables"] if not name.startswith("iptv_")]
+            output.writestr("manifest.json", json.dumps(manifest))
+            for entry in origin.namelist():
+                if entry != "manifest.json" and not entry.startswith("database/iptv_"):
+                    output.writestr(entry, origin.read(entry))
+        await site_backup.restore_backup(self.target, legacy)
+        async with self.target.connect() as conn:
+            self.assertEqual(await conn.scalar(select(User.username)), "backup_admin")

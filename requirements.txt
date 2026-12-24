@@ -11,3 +11,4 @@ python-multipart==0.0.20
 pydantic-settings==2.7.1
 tzdata==2025.2
 opencc-python-reimplemented==0.1.7
+cryptography==46.0.6

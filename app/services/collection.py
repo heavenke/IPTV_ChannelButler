@@ -91,6 +91,11 @@ class CollectionService:
         window_start = now - timedelta(days=max(1, min(retention_days, 7)))
         window_end = now + timedelta(days=max(1, min(retention_days, 7)))
 
+        from .iptv_collection import IPTV_PROVIDER, run_collection
+
+        if source_snapshot.provider == IPTV_PROVIDER:
+            return await run_collection(self, source_snapshot, window_start, window_end, logger)
+
         await logger.log(
             "task",
             f"开始采集「{source_snapshot.name}」 · {len(dates)} 天采集窗口",
@@ -120,6 +125,18 @@ class CollectionService:
             collector = get_collector(source_snapshot.provider)
             result = await collector.collect(context)
 
+        return await self.store_programmes(source_snapshot, result, window_start, window_end, logger)
+
+    async def store_programmes(self, source_snapshot, result, window_start, window_end, logger) -> dict:
+        source_id = source_snapshot.id
+        iptv_revision = (source_snapshot.config or {}).get("revision") if source_snapshot.provider == "gdct_iptv" else None
+
+        async def current_source(session):
+            row = await session.get(Source, source_id, with_for_update=bool(iptv_revision))
+            if iptv_revision and (row is None or row.config.get("revision") != iptv_revision):
+                raise ValueError("采集期间 IPTV 配置已变更")
+            return row
+
         raw_count = len(result.programs)
         await logger.log(
             "fetch",
@@ -143,7 +160,7 @@ class CollectionService:
 
         if not valid:
             async with SessionLocal() as session:
-                source_row = await session.get(Source, source_id)
+                source_row = await current_source(session)
                 if source_row is not None:
                     source_row.last_run_at = utcnow()
                     source_row.last_status = "empty"
@@ -172,7 +189,7 @@ class CollectionService:
         # a log writer can never deadlock against an open SQLite/PostgreSQL write
         # transaction.
         async with SessionLocal() as session:
-            source_row = await session.get(Source, source_id)
+            source_row = await current_source(session)
             if source_row is None:
                 raise ValueError("节目源已被删除")
             channel_index = ChannelMatchIndex(
@@ -235,7 +252,7 @@ class CollectionService:
 
         # Phase 2: write canonical programmes and update source health.
         async with SessionLocal() as session:
-            source_row = await session.get(Source, source_id)
+            source_row = await current_source(session)
             if source_row is None:
                 raise ValueError("节目源已被删除")
             channel_ids = {channel_id for channel_id, _ in batch}

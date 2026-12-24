@@ -10,7 +10,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
 import { Badge, EmptyState, Modal, PageHeader, Panel, Skeleton, Spinner, StatusDot, Toggle } from '../components/ui'
@@ -63,6 +63,12 @@ export function SourcesPage() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources })
+  const iptv = useQuery({ queryKey: ['iptv'], queryFn: api.iptvSettings })
+  const switchIptv = useMutation({
+    mutationFn: api.updateIptvEpg,
+    onSuccess: (result) => queryClient.setQueryData(['iptv'], result),
+    onError: (error: Error) => toast.error(error.message),
+  })
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Source | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Source | null>(null)
@@ -160,6 +166,18 @@ export function SourcesPage() {
           </>
         }
       />
+
+      <Panel className="mb-5 flex flex-wrap items-center justify-between gap-3 p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-white">广东电信 IPTV 节目单</h2>
+          <p className="mt-1 text-xs text-white/60">控制 IPTV 采集的节目是否加入现有节目单。</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <Link to="/live/iptv" className="text-sm text-cyan-200 hover:underline">采集配置</Link>
+          <Toggle title="加入 IPTV 节目单" checked={iptv.data?.options.include_epg ?? false}
+            disabled={!iptv.data?.configured || switchIptv.isPending} onChange={(value) => switchIptv.mutate(value)} />
+        </div>
+      </Panel>
 
       <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-white/52">
         <Badge tone="violet">
