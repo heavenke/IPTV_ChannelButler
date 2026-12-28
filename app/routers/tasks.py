@@ -5,7 +5,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import SessionLocal, get_session
@@ -13,6 +13,7 @@ from ..deps import require_user
 from ..models import Task, TaskLog
 from ..schemas import RunRequest
 from ..serializers import task_dict, task_log_dict
+from ..services.iptv_collection import IPTV_TASK_TITLE, IPTV_TASK_TYPE
 from ..services.tasks import task_manager
 
 
@@ -33,7 +34,11 @@ async def list_tasks(
     query = select(Task).order_by(Task.id.desc()).limit(max(1, min(limit, 200)))
     if status:
         query = query.where(Task.status == status)
-    if type:
+    if type == IPTV_TASK_TYPE:
+        query = query.where(or_(Task.type == IPTV_TASK_TYPE, and_(Task.type == "collect", Task.source_name == IPTV_TASK_TITLE)))
+    elif type == "collect":
+        query = query.where(Task.type == "collect", Task.source_name != IPTV_TASK_TITLE)
+    elif type:
         query = query.where(Task.type == type)
     tasks = (await session.execute(query)).scalars().all()
     return {"items": [task_dict(task) for task in tasks]}

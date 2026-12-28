@@ -323,3 +323,32 @@ class IptvLiveGroup(Base):
     __tablename__ = "iptv_live_groups"
 
     group_id: Mapped[int] = mapped_column(ForeignKey("live_groups.id", ondelete="CASCADE"), primary_key=True)
+
+
+class LiveChannelBinding(Base):
+    __tablename__ = "live_channel_bindings"
+
+    live_channel_id: Mapped[int] = mapped_column(ForeignKey("live_channels.id", ondelete="CASCADE"), primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[Channel] = relationship()
+
+
+class IptvChannelBinding(Base):
+    __tablename__ = "iptv_channel_bindings"
+
+    provider_id: Mapped[str] = mapped_column(String(180), primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), index=True)
+
+
+class ChannelAlias(Base):
+    __tablename__ = "channel_aliases"
+
+    key: Mapped[str] = mapped_column(String(240), primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), index=True)
+
+
+class ChannelGroupMembership(Base):
+    __tablename__ = "channel_group_memberships"
+
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("live_groups.id", ondelete="SET NULL"), index=True)

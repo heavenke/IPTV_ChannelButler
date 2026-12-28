@@ -340,6 +340,18 @@ async def iter_import_events(
         next_source_order[channel.id] = (
             max((source.sort_order for source in channel.sources), default=0) + 1
         )
+    from ..models import ChannelAlias, LiveChannelBinding
+
+    by_id = {channel.id: channel for channel in channels}
+    aliases = (await session.execute(
+        select(ChannelAlias.key, LiveChannelBinding.live_channel_id)
+        .join(LiveChannelBinding, LiveChannelBinding.channel_id == ChannelAlias.channel_id)
+    )).all()
+    for key, live_id in aliases:
+        channel = by_id.get(live_id)
+        if channel is not None and channel not in channels_by_key_global[key]:
+            channels_by_key_global[key].append(channel)
+            channels_by_group_key[(channel.group_id, key)].append(channel)
     for group in groups:
         next_channel_order[group.id] = (
             max(
@@ -570,6 +582,11 @@ async def iter_import_events(
                     task.cancel()
 
     if sources_added:
+        from .channel_library import bind_catalogue, refresh_live_channels, sync_channel_groups
+
+        await bind_catalogue(session, live_ids=created_channel_ids, iptv_rows=[])
+        await sync_channel_groups(session)
+        await refresh_live_channels(session)
         await recompute_live_status(session)
         await session.commit()
 

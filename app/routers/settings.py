@@ -10,6 +10,7 @@ from ..deps import require_user
 from ..models import Setting
 from ..schemas import SettingsPatch
 from ..serializers import iso
+from ..services.iptv_collection import IPTV_ENABLED_SETTING, iptv_collection_enabled
 from ..services.tasks import task_manager
 
 
@@ -38,6 +39,7 @@ async def _values(session: AsyncSession) -> dict:
     for key in keys:
         row = await session.get(Setting, key)
         result[key] = row.value if row else None
+    result[IPTV_ENABLED_SETTING] = await iptv_collection_enabled(session)
     return result
 
 
@@ -54,6 +56,7 @@ def _setting_dict(values: dict) -> dict:
             return None
 
     return {
+        IPTV_ENABLED_SETTING: bool(values.get(IPTV_ENABLED_SETTING)),
         "scheduler_enabled": bool(values.get("scheduler_enabled", True)),
         "retention_days": int(values.get("retention_days") or 7),
         "collect_days": int(values.get("collect_days") or 7),
@@ -115,6 +118,10 @@ async def update_settings(
             ).isoformat()
     if payload.live_plain_enabled is not None:
         values["live_plain_enabled"] = payload.live_plain_enabled
+    if payload.iptv_collection_enabled is not None:
+        values[IPTV_ENABLED_SETTING] = payload.iptv_collection_enabled
+    else:
+        values.pop(IPTV_ENABLED_SETTING, None)
     for key, value in values.items():
         row = await session.get(Setting, key)
         if row is None:

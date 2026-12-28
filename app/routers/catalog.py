@@ -32,6 +32,7 @@ from ..models import (
 )
 from ..program_titles import prefer_simplified_programs, select_preferred_current
 from ..serializers import iso, local_iso, task_dict, task_log_dict
+from ..services.seed import source_is_listed
 
 
 router = APIRouter(
@@ -70,7 +71,7 @@ def _channel_display_groups():
 async def dashboard(session: AsyncSession = Depends(get_session)) -> dict:
     now = datetime.now(timezone.utc)
     today = _today()
-    source_total = int((await session.execute(select(func.count(Source.id)))).scalar_one())
+    source_total = int((await session.execute(select(func.count(Source.id)).where(source_is_listed()))).scalar_one())
     source_enabled = int(
         (
             await session.execute(
@@ -81,7 +82,7 @@ async def dashboard(session: AsyncSession = Depends(get_session)) -> dict:
     official_total = int(
         (
             await session.execute(
-                select(func.count(Source.id)).where(Source.kind == "official")
+                select(func.count(Source.id)).where(Source.kind == "official", source_is_listed())
             )
         ).scalar_one()
     )
@@ -175,7 +176,8 @@ async def dashboard(session: AsyncSession = Depends(get_session)) -> dict:
     scheduled_next = (
         await session.execute(
             select(func.min(Source.next_run_at)).where(
-                Source.enabled.is_(True), Source.schedule_enabled.is_(True)
+                Source.enabled.is_(True), Source.schedule_enabled.is_(True),
+                Source.kind != "iptv"
             )
         )
     ).scalar_one_or_none()
@@ -251,12 +253,13 @@ async def list_channels(
     group: str | None = None,
     smart_group: str | None = None,
     source_id: int | None = None,
+    with_programmes: bool = False,
     limit: int = Query(default=500, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     origin, origin_match, display_group = _channel_display_groups()
-    conditions = []
+    conditions = [Channel.programs.any()] if with_programmes else []
     if q:
         pattern = f"%{q.strip()}%"
         conditions.append(or_(Channel.name.ilike(pattern), Channel.xmltv_id.ilike(pattern)))

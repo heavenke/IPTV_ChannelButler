@@ -11,6 +11,7 @@ import {
   ImageDown,
   Images,
   Info,
+  MonitorPlay,
   Search,
   Server,
   Smartphone,
@@ -20,9 +21,11 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
-import { Badge, PageHeader, Panel } from '../components/ui'
+import { Badge, Panel } from '../components/ui'
 import { api } from '../lib/api'
+import { distributionRoutes } from '../lib/distributionRoutes'
 import { copyText } from '../lib/format'
+import { DistributionToolbar } from './DistributionCenterPage'
 
 export function LogoDistributionPage() {
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
@@ -66,9 +69,7 @@ export function LogoDistributionPage() {
 
   return (
     <div>
-      <PageHeader
-        title="台标分发"
-        description="以「按频道名 PNG 直链」为主接口，配合 M3U tvg-logo、TVBox logo 模板与酷9 epg_data.json，覆盖主流空壳 APP 与播放器。"
+      <DistributionToolbar
         actions={
           <>
             <Link to="/logos" className="btn-ghost">
@@ -148,9 +149,9 @@ export function LogoDistributionPage() {
         <Panel className="flex h-full flex-col overflow-hidden">
           <div className="border-b border-white/[0.06] p-5 sm:p-6">
             <div className="eyebrow">TVBox 示例</div>
-            <h2 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
+            <h3 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
               直播与台标配置
-            </h2>
+            </h3>
             <p className="mt-2 text-xs leading-5 text-white/58">
               TVBox 会按频道显示名替换 {"{name}"}。请让直播频道名与台标名尽量一致；本服务同时会尝试常见写法归一化。
             </p>
@@ -182,9 +183,9 @@ export function LogoDistributionPage() {
 
         <Panel className="flex h-full flex-col p-5 sm:p-6">
           <div className="eyebrow">在线测试</div>
-          <h2 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
+          <h3 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
             按频道名测试台标
-          </h2>
+          </h3>
           <p className="mt-2 text-xs leading-5 text-white/58">
             输入频道名或文件名，检查按名直链是否命中。例如 CCTV1、CCTV-1、CCTV5+、湖南卫视。
           </p>
@@ -256,14 +257,20 @@ export function LogoDistributionPage() {
       <div className="mt-5 grid gap-5 xl:grid-cols-2 xl:items-start">
         <Panel className="p-5 sm:p-6">
           <div className="eyebrow">兼容性</div>
-          <h2 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
+          <h3 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
             主流空壳 APP 接入说明
-          </h2>
+          </h3>
           <div className="mt-5 space-y-4">
             <Note
               icon={<Tv2 className="h-4 w-4" />}
               title="TVBox / FongMi / CatVod"
               text="在 lives[].logo 填入上方模板；{name} 会替换为频道显示名，大小写与别名需能匹配。也可使用 M3U 的 tvg-logo。标准分支支持；黑盒版通常不读服务端 logo。"
+              accent="cyan"
+            />
+            <Note
+              icon={<MonitorPlay className="h-4 w-4" />}
+              title="极光聚合"
+              text="支持标准 M3U、TXT 直播源，也兼容 TVBox 源。"
               accent="cyan"
             />
             <Note
@@ -283,9 +290,9 @@ export function LogoDistributionPage() {
 
         <Panel className="p-5 sm:p-6">
           <div className="eyebrow">已知限制</div>
-          <h2 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
+          <h3 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
             兼容边界
-          </h2>
+          </h3>
           <div className="mt-5 space-y-4">
             <Note
               icon={<AlertTriangle className="h-4 w-4" />}
@@ -308,7 +315,7 @@ export function LogoDistributionPage() {
           </div>
           <div className="mt-5 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4 text-xs leading-5 text-white/58">
             台标直链支持 `.png` 后缀与无后缀两种写法；M3U 与映射接口会统一使用 `.png` 并做 URL 编码。
-            <Link to="/live/distribution" className="ml-1 text-white/78 underline decoration-white/20 underline-offset-2 hover:text-white">
+            <Link to={distributionRoutes.live} className="ml-1 text-white/78 underline decoration-white/20 underline-offset-2 hover:text-white">
               查看直播分发
             </Link>
             。
@@ -353,9 +360,9 @@ function InterfaceCard({
         </div>
         <Badge>{label}</Badge>
       </div>
-      <h2 className="mt-4 font-display text-[22px] font-semibold tracking-[-0.045em] text-white">
+      <h3 className="mt-4 font-display text-[22px] font-semibold tracking-[-0.045em] text-white">
         {title}
-      </h2>
+      </h3>
       <p className="mt-2 min-h-[64px] text-xs leading-5 text-white/58">{description}</p>
       <div className="mt-4 space-y-2">
         <div className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2.5">

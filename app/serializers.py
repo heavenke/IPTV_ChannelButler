@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from .models import Source, Task, TaskLog
+from .services.iptv_collection import IPTV_TASK_TITLE, IPTV_TASK_TYPE
 
 
 LOCAL_TZ = ZoneInfo("Asia/Shanghai")
-
 
 def as_utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -53,9 +53,10 @@ def source_dict(source: Source, channel_count: int = 0, program_count: int = 0) 
 
 
 def task_dict(task: Task) -> dict:
+    is_iptv = task.type == IPTV_TASK_TYPE or (task.type == "collect" and task.source_name == IPTV_TASK_TITLE)
     return {
         "id": task.id,
-        "type": task.type,
+        "type": IPTV_TASK_TYPE if is_iptv else task.type,
         "source_id": task.source_id,
         "source_name": task.source_name,
         "trigger": task.trigger,

@@ -12,6 +12,7 @@ import type { LiveChannel, LiveChannelMergeTarget, LiveGroup, LiveSource } from 
 function invalidateLive(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ['live-groups'] })
   queryClient.invalidateQueries({ queryKey: ['live-channels'] })
+  queryClient.invalidateQueries({ queryKey: ['iptv-channel-catalogue'] })
   queryClient.invalidateQueries({ queryKey: ['dashboard'] })
   queryClient.invalidateQueries({ queryKey: ['settings'] })
   queryClient.invalidateQueries({ queryKey: ['logos', 'all'] })

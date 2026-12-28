@@ -29,6 +29,7 @@ from ..services.logo_service import (
     find_logo_by_name,
     logo_file_path,
     rename_logo,
+    replace_logo_image,
     sync_preset_logos,
 )
 
@@ -49,7 +50,7 @@ def _logo_dict(logo: Logo) -> dict:
         "is_preset": logo.is_preset,
         "mime": logo.mime,
         "size_bytes": logo.size_bytes,
-        "image_url": f"/api/logo/id/{logo.id}",
+        "image_url": f"/api/logo/id/{logo.id}?v={int(logo.updated_at.timestamp() * 1000000)}",
         "direct_url": f"/logo/{quote(logo.name, safe='')}.png",
         "created_at": iso(logo.created_at),
         "updated_at": iso(logo.updated_at),
@@ -147,6 +148,21 @@ async def patch_logo(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"item": _logo_dict(logo)}
+
+
+@router.post("/{logo_id}/replace")
+async def replace_logo(
+    logo_id: int, name: str = Form(...), file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    logo = await session.get(Logo, logo_id, with_for_update=True)
+    if logo is None:
+        raise HTTPException(status_code=404, detail="台标不存在")
+    try:
+        updated = await replace_logo_image(session, logo, name, file)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"item": _logo_dict(updated)}
 
 
 @router.delete("/{logo_id}")

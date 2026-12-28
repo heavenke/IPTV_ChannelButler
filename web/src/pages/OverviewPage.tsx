@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, CalendarDays, ChevronRight, Clock3, Eraser, Images, ListChecks, MonitorPlay, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, CalendarDays, ChevronRight, Eraser, Images, ListChecks, MonitorPlay, RefreshCw } from 'lucide-react'
 import { clsx } from 'clsx'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import aurixWordmark from '../assets/aurix-wordmark-transparent.png'
 import { Badge, PageHeader, Panel, Skeleton } from '../components/ui'
 import { api } from '../lib/api'
-import { clockTime, dateTime, statusLabel, statusTone, taskTypeLabel, triggerLabel } from '../lib/format'
+import { distributionRoutes } from '../lib/distributionRoutes'
+import { dateTime, statusLabel, statusTone, taskTypeLabel, triggerLabel } from '../lib/format'
 import type { Task } from '../lib/types'
 
 const numberFormat = new Intl.NumberFormat('zh-CN')
@@ -36,16 +38,7 @@ export function OverviewPage() {
 
   return (
     <div>
-      <PageHeader
-        title="控制台总览"
-        description="查看直播、节目单和台标的关键数据，以及系统任务。"
-        actions={data && (
-          <time dateTime={data.now} className="flex items-center gap-1.5 text-xs tabular-nums text-white/60">
-            <Clock3 size={14} aria-hidden="true" />
-            北京时间 {clockTime(data.now)}
-          </time>
-        )}
-      />
+      <PageHeader title="控制台总览" />
 
       {!data && dashboard.isError && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-signal-amber/25 bg-signal-amber/[0.06] px-4 py-2.5 text-sm text-amber-100" role="alert">
@@ -57,7 +50,7 @@ export function OverviewPage() {
         </div>
       )}
 
-      <section aria-label="业务模块" className="grid gap-3.5 lg:grid-cols-3">
+      <section aria-label="总览卡片" className="grid auto-rows-[270px] gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
         <ModuleCard
           title="IPTV 直播"
           icon={<MonitorPlay size={18} />}
@@ -68,7 +61,7 @@ export function OverviewPage() {
             { label: '可用线路', value: counts?.live_sources_alive },
           ]}
           management={{ path: '/live', label: '直播源管理' }}
-          distribution={{ path: '/live/distribution', label: '直播分发' }}
+          distribution={{ path: distributionRoutes.live, label: '直播分发' }}
         />
         <ModuleCard
           title="EPG 节目单"
@@ -80,7 +73,7 @@ export function OverviewPage() {
             { label: '启用节目源', value: counts?.enabled_sources },
           ]}
           management={{ path: '/programs', label: '查看节目单' }}
-          distribution={{ path: '/distribution', label: 'EPG 分发' }}
+          distribution={{ path: distributionRoutes.epg, label: '节目单分发' }}
         />
         <ModuleCard
           title="频道台标"
@@ -92,21 +85,18 @@ export function OverviewPage() {
             { label: '自定义台标', value: logoSummary.data?.custom_total },
           ]}
           management={{ path: '/logos', label: '台标库' }}
-          distribution={{ path: '/logos/distribution', label: '台标分发' }}
+          distribution={{ path: distributionRoutes.logos, label: '台标分发' }}
         />
-      </section>
-
-      <section aria-label="任务概览" className="mt-3.5 grid gap-3.5 lg:grid-cols-2">
-        <Panel className="flex min-w-0 flex-col p-4 sm:p-5">
+        <Panel className="flex min-h-0 min-w-0 flex-col p-4 sm:p-5">
           <div className="mb-2 flex items-center justify-between gap-3">
             <h2 className="text-[15px] font-semibold">自动任务</h2>
-            <Link to="/settings" className="btn-ghost shrink-0 px-2.5 py-1.5 text-xs">
+            <Link to="/tasks/schedule" className="btn-ghost shrink-0 px-2.5 py-1.5 text-xs">
               调度设置
               <ChevronRight size={13} aria-hidden="true" />
             </Link>
           </div>
           {data ? (
-            <ul className="divide-y divide-white/[0.08]">
+            <ul className="grid flex-1 grid-rows-3 divide-y divide-white/[0.08]">
               <ScheduleRow
                 icon={<MonitorPlay size={16} />}
                 name="直播线路检测"
@@ -136,16 +126,16 @@ export function OverviewPage() {
           )}
         </Panel>
 
-        <Panel className="flex min-w-0 flex-col p-4 sm:p-5">
+        <Panel className="flex min-h-0 min-w-0 flex-col p-4 sm:p-5">
           <div className="mb-2 flex items-center justify-between gap-3">
             <h2 className="text-[15px] font-semibold">最近任务</h2>
             <Link to="/tasks" className="btn-ghost shrink-0 px-2.5 py-1.5 text-xs">
-              任务与日志
+              任务管理
               <ChevronRight size={13} aria-hidden="true" />
             </Link>
           </div>
           {recentTasks.length > 0 ? (
-            <ul className="divide-y divide-white/[0.08]">
+            <ul className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto">
               {recentTasks.map((task) => <RecentTaskRow key={task.id} task={task} />)}
             </ul>
           ) : dashboard.isLoading ? (
@@ -157,8 +147,46 @@ export function OverviewPage() {
             </div>
           )}
         </Panel>
+        <AurixProjectCard />
       </section>
     </div>
+  )
+}
+
+
+const AURIX_URL = 'https://www.aurix-tv.com'
+const aurixFeatures = ['IPTV 直播', 'FCC 快速换台', '影视服务器', 'TVBox 源', 'OpenList 挂载', '网盘挂载']
+
+function AurixProjectCard() {
+  return (
+    <Panel
+      aria-label="极光聚合"
+      className="flex min-h-0 min-w-0 flex-col border-violet-300/25 p-4 sm:p-5"
+      style={{
+        background: 'radial-gradient(ellipse at 93% 0%, rgb(62 52 129 / .26), transparent 60%), radial-gradient(ellipse at 8% 14%, rgb(0 146 147 / .13), transparent 55%), rgb(19 27 40)',
+      }}
+    >
+      <div className="flex min-h-[60px] items-start justify-between gap-2">
+        <a href={AURIX_URL} target="_blank" rel="noopener noreferrer"
+          className="block w-52 min-w-0 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-300"
+          aria-label="打开极光聚合官网（新窗口）">
+          <img src={aurixWordmark} alt="极光聚合 Aurix" className="h-auto w-full" />
+        </a>
+        <Badge tone="violet" className="mt-2 shrink-0">作者推荐</Badge>
+      </div>
+      <p className="mb-3 mt-2 text-[13px] leading-5 text-white/80">作者开发的聚合播放平台，支持 IPTV 直播与自有影音库。</p>
+      <ul className="grid grid-cols-3 gap-1.5" aria-label="支持的功能">
+        {aurixFeatures.map((feature) => (
+          <li key={feature} className="flex min-h-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.035] px-0.5 text-center text-[11px] leading-tight text-white/80">
+            {feature}
+          </li>
+        ))}
+      </ul>
+      <a href={AURIX_URL} target="_blank" rel="noopener noreferrer"
+        className="mt-auto inline-flex w-fit items-center gap-1 rounded-md pt-2 text-xs text-violet-200 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-300">
+        访问官网 <ArrowUpRight size={13} aria-hidden="true" />
+      </a>
+    </Panel>
   )
 }
 
@@ -261,19 +289,20 @@ function ScheduleRow({
 
 function RecentTaskRow({ task }: { task: Task }) {
   const type = taskTypeLabel(task.type)
-  const title = task.type === 'collect' && task.source_name ? task.source_name : type
+  const isCollection = task.type === 'collect' || task.type === 'iptv_collect'
+  const title = isCollection && task.source_name ? task.source_name : type
   const eventTime = task.finished_at ?? task.started_at ?? task.created_at
 
   return (
     <li>
       <Link
         to={`/tasks?task=${task.id}`}
-        className={clsx(taskRow, 'group rounded-md transition hover:bg-white/[0.05]')}
+        className="group grid min-h-[37px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-[3px] transition hover:bg-white/[0.05]"
       >
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium leading-5 text-white/90" title={title}>{title}</p>
-          <p className="mt-0.5 truncate text-[11px] leading-4 text-white/55">
-            {task.type === 'collect' && task.source_name ? `${type} · ` : ''}{triggerLabel(task.trigger)}
+          <p className="truncate text-sm font-medium leading-4 text-white/90" title={title}>{title}</p>
+          <p className="truncate text-[11px] leading-[13px] text-white/55">
+            {isCollection && task.source_name ? `${type} · ` : ''}{triggerLabel(task.trigger)}
           </p>
         </div>
         <div className={taskStatus}>

@@ -1,20 +1,43 @@
+export interface CatalogChannel {
+  id: number
+  name: string
+  group_id: number | null
+  group_name: string | null
+  logo_id: number | null
+  logo_url: string | null
+  logo_image_url?: string | null
+}
+
+export interface CatalogGroup {
+  id: number
+  name: string
+  sort_order: number
+  channel_count: number
+}
+
 export type SourceKind = 'official' | 'custom' | 'iptv'
 
-export interface IptvOptions {
-  auth_method: 'pppoe'
-  domain: string
-  port: number
-  fcc: string
-  interval_hours: number
-  schedule_enabled: boolean
+export interface IptvChannelOptions {
   include_epg: boolean
   multicast_enabled: boolean
   multicast_merge: boolean
   multicast_group: string
   rtsp_enabled: boolean
-  rtsp_forward: boolean
   rtsp_merge: boolean
   rtsp_group: string
+}
+
+export interface IptvSchedule {
+  interval_hours: number
+  schedule_enabled: boolean
+}
+
+export interface IptvOptions extends IptvChannelOptions, IptvSchedule {
+  auth_method: 'pppoe'
+  domain: string
+  port: number
+  fcc: string
+  rtsp_forward: boolean
 }
 
 export interface IptvSettings {
@@ -31,12 +54,20 @@ export interface IptvSettings {
   task: Task | null
 }
 
-export type IptvSettingsWrite = IptvOptions & {
+export type IptvSettingsWrite = Omit<IptvOptions, keyof (IptvChannelOptions & IptvSchedule) | 'rtsp_forward'> & {
   account: string
   mac: string
   password: string | null
   proxy_token: string | null
 }
+export interface IptvCatalogueChannel {
+  id: string
+  name: string
+  multicast: number
+  rtsp: number
+  live_channels: { id: number; name: string }[]
+}
+
 export type TaskStatus = 'queued' | 'running' | 'success' | 'failed' | 'skipped'
 
 export interface LiveChannelMergeTarget {
@@ -206,6 +237,7 @@ export interface Dashboard {
 }
 
 export interface AppSettings {
+  iptv_collection_enabled: boolean
   scheduler_enabled: boolean
   retention_days: number
   collect_days: number
@@ -265,6 +297,7 @@ export interface LiveSource {
 
 export interface LiveChannel {
   id: number
+  catalog_channel_id?: number | null
   name: string
   group_id: number | null
   group: LiveGroup | null

@@ -5,14 +5,18 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_session
 from ..deps import require_user
 from ..models import Channel, ChannelSource, Program, Source, Task
+from ..official import OFFICIAL_SOURCES
 from ..schemas import CustomSourceCreate, SourcePatch
 from ..serializers import source_dict
+from ..services.seed import OFFICIAL_REMOVED, add_official_sources, source_is_listed
+from ..services.channel_library import reconcile_source_group_name, sync_channel_groups
 
 
 router = APIRouter(
@@ -77,7 +81,7 @@ async def _source_counts(session: AsyncSession) -> tuple[dict[int, int], dict[in
 async def list_sources(session: AsyncSession = Depends(get_session)) -> dict:
     order = case((Source.kind == "official", 0), else_=1)
     sources = (
-        await session.execute(select(Source).order_by(order, Source.id))
+        await session.execute(select(Source).where(source_is_listed()).order_by(order, Source.id))
     ).scalars().all()
     channel_counts, program_counts = await _source_counts(session)
     return {
@@ -92,20 +96,47 @@ async def list_sources(session: AsyncSession = Depends(get_session)) -> dict:
     }
 
 
+class OfficialSourcesSelection(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.get("/official")
+async def official_catalogue(session: AsyncSession = Depends(get_session)) -> dict:
+    installed = set((await session.scalars(select(Source.key).where(Source.kind == "official", source_is_listed()))).all())
+    return {"items": [
+        {"key": definition["key"], "name": definition["name"], "description": definition["description"],
+         "added": definition["key"] in installed}
+        for definition in OFFICIAL_SOURCES
+    ]}
+
+
+@router.post("/official")
+async def add_official_catalogue(payload: OfficialSourcesSelection, session: AsyncSession = Depends(get_session)) -> dict:
+    keys = set(payload.keys)
+    if keys - {definition["key"] for definition in OFFICIAL_SOURCES}:
+        raise HTTPException(422, "所选节目源不在官方目录中")
+    added = await add_official_sources(session, keys)
+    if "cntv_cbox" in added:
+        await sync_channel_groups(session)
+    await session.commit()
+    return {"added": added}
+
+
 @router.patch("/{source_id}")
 async def update_source(
     source_id: int,
     payload: SourcePatch,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    source = await session.get(Source, source_id)
-    if source is None:
+    source = await session.get(Source, source_id, with_for_update=True)
+    if source is None or OFFICIAL_REMOVED in (source.config or {}):
         raise HTTPException(status_code=404, detail="节目源不存在")
     if source.provider == "gdct_iptv":
         raise HTTPException(status_code=400, detail="请在 IPTV 采集页面修改此来源")
     old_schedule = source.schedule_enabled
     old_interval = source.interval_minutes
     old_enabled = source.enabled
+    old_name = source.name
     if payload.name is not None:
         source.name = payload.name.strip() or source.name
     if payload.description is not None:
@@ -139,6 +170,7 @@ async def update_source(
     else:
         source.next_run_at = None
 
+    await reconcile_source_group_name(session, source, old_name)
     await session.commit()
     channel_counts, program_counts = await _source_counts(session)
     return {
@@ -195,11 +227,14 @@ async def delete_source(
     source_id: int,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    source = await session.get(Source, source_id)
+    source = await session.get(Source, source_id, with_for_update=True)
     if source is None:
         raise HTTPException(status_code=404, detail="节目源不存在")
-    if source.kind != "custom":
-        raise HTTPException(status_code=400, detail="官方源不能删除，只能关闭采集")
+    if source.kind not in {"official", "custom"}:
+        raise HTTPException(status_code=400, detail="请在系统设置中管理 IPTV 采集")
+    config = dict(source.config or {})
+    if OFFICIAL_REMOVED in config:
+        return {"ok": True}
     active = (
         await session.execute(
             select(Task.id).where(
@@ -210,6 +245,12 @@ async def delete_source(
     ).scalars().first()
     if active:
         raise HTTPException(status_code=409, detail="该节目源正在采集，请等待任务结束后再删除")
+    if source.kind == "official":
+        source.config = {**config, OFFICIAL_REMOVED: source.enabled}
+        source.enabled = False
+        source.next_run_at = None
+        await session.commit()
+        return {"ok": True}
     channel_ids = [
         row[0]
         for row in (

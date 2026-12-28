@@ -9,12 +9,14 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
 import { Badge, EmptyState, Modal, PageHeader, Panel, Skeleton, Spinner, StatusDot, Toggle } from '../components/ui'
+import { AddSourceMenu, OfficialSourcesDialog } from '../components/OfficialSourcesDialog'
 import { api } from '../lib/api'
+import { epgPages } from '../lib/navigation'
 import { copyText, dateTime, intervalLabel, relativeTime } from '../lib/format'
 import type { Source } from '../lib/types'
 
@@ -63,12 +65,7 @@ export function SourcesPage() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources })
-  const iptv = useQuery({ queryKey: ['iptv'], queryFn: api.iptvSettings })
-  const switchIptv = useMutation({
-    mutationFn: api.updateIptvEpg,
-    onSuccess: (result) => queryClient.setQueryData(['iptv'], result),
-    onError: (error: Error) => toast.error(error.message),
-  })
+  const [officialOpen, setOfficialOpen] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Source | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Source | null>(null)
@@ -120,12 +117,15 @@ export function SourcesPage() {
   })
 
   const deleteSource = useMutation({
-    mutationFn: (sourceId: number) => api.deleteSource(sourceId),
-    onSuccess: async () => {
-      toast.success('第三方源已删除')
+    mutationFn: (source: Source) => api.deleteSource(source.id),
+    onSuccess: async (_, source) => {
+      toast.success(source.kind === 'official' ? '官方节目源已移除' : '第三方源已删除')
       setDeleteTarget(null)
-      await queryClient.invalidateQueries({ queryKey: ['sources'] })
-      await queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sources'] }),
+        queryClient.invalidateQueries({ queryKey: ['official-sources'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+      ])
     },
     onError: (error: Error) => toast.error(error.message),
   })
@@ -148,47 +148,34 @@ export function SourcesPage() {
 
   const isPatching = (id: number) => patchSource.isPending && patchSource.variables?.id === id
 
+  const hasSources = official.length > 0 || custom.length > 0
+  const addMenu = <AddSourceMenu addOfficial={() => setOfficialOpen(true)} addCustom={openCreate} />
+
   return (
     <div>
-      <PageHeader
-        title="节目源"
-        description="只内置经过验证的官方节目源。每个节目源独立开关、独立定时；第三方 XMLTV / DIYP 节目源由管理员自行添加，不预置社区源。"
-        actions={
-          <>
-            <button type="button" className="btn-ghost" onClick={() => sources.refetch()}>
-              <RefreshCw className={clsx('h-3.5 w-3.5', sources.isFetching && 'animate-spin')} />
-              刷新
-            </button>
-            <button type="button" className="btn-signal" onClick={openCreate}>
-              <Plus className="h-3.5 w-3.5" />
-              添加第三方节目源
-            </button>
-          </>
-        }
-      />
+      <PageHeader title="节目源" tabs={epgPages} tabsLabel="EPG 分页" />
 
-      <Panel className="mb-5 flex flex-wrap items-center justify-between gap-3 p-4">
-        <div>
-          <h2 className="text-sm font-semibold text-white">广东电信 IPTV 节目单</h2>
-          <p className="mt-1 text-xs text-white/60">控制 IPTV 采集的节目是否加入现有节目单。</p>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        {hasSources && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-white/52">
+            <Badge tone="violet">
+              <ShieldCheck className="h-3 w-3" />
+              {official.length} 个官方节目源
+            </Badge>
+            <Badge>
+              <Globe2 className="h-3 w-3" />
+              {custom.length} 个第三方节目源
+            </Badge>
+            <span className="ml-1">开关控制是否参与采集；定时开关控制是否自动调度。</span>
+          </div>
+        )}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <button type="button" className="btn-ghost" onClick={() => sources.refetch()}>
+            <RefreshCw className={clsx('h-3.5 w-3.5', sources.isFetching && 'animate-spin')} />
+            刷新
+          </button>
+          {hasSources && addMenu}
         </div>
-        <div className="flex items-center gap-3">
-          <Link to="/live/iptv" className="text-sm text-cyan-200 hover:underline">采集配置</Link>
-          <Toggle title="加入 IPTV 节目单" checked={iptv.data?.options.include_epg ?? false}
-            disabled={!iptv.data?.configured || switchIptv.isPending} onChange={(value) => switchIptv.mutate(value)} />
-        </div>
-      </Panel>
-
-      <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-white/52">
-        <Badge tone="violet">
-          <ShieldCheck className="h-3 w-3" />
-          {official.length} 个官方节目源
-        </Badge>
-        <Badge>
-          <Globe2 className="h-3 w-3" />
-          {custom.length} 个第三方节目源
-        </Badge>
-        <span className="ml-1">开关控制是否参与采集；定时开关控制是否自动调度。</span>
       </div>
 
       {sources.isLoading ? (
@@ -197,15 +184,20 @@ export function SourcesPage() {
             <Skeleton key={index} className="h-[104px]" />
           ))}
         </div>
+      ) : sources.isError ? (
+        <Panel className="grid min-h-72 place-items-center p-5">
+          <EmptyState icon={<Globe2 size={20} />} title="节目源加载失败"
+            action={<button type="button" className="btn-ghost" onClick={() => sources.refetch()}>重试</button>} />
+        </Panel>
+      ) : !hasSources ? (
+        <Panel className="grid min-h-72 place-items-center p-5">
+          <EmptyState icon={<Globe2 size={22} />} title="添加节目源"
+            description="选用官方节目源，或添加自己的 XMLTV、DIYP 节目源。" action={addMenu} />
+        </Panel>
       ) : (
         <>
-          <section>
-            <SectionHeading
-              icon={<ShieldCheck className="h-3.5 w-3.5" />}
-              label="内置节目源"
-              title="官方节目源"
-              hint="内置采集适配器 · 随应用发布"
-            />
+          {official.length > 0 && <section>
+            <PageHeader headingLevel={2} title="官方节目源" />
             <Panel className="overflow-hidden">
               <div className="divide-y divide-white/[0.05]">
                 {official.map((source, index) => (
@@ -217,39 +209,16 @@ export function SourcesPage() {
                     running={runSource.isPending && runSource.variables === source.id}
                     onPatch={(payload) => patchSource.mutate({ id: source.id, payload })}
                     onRun={() => runSource.mutate(source.id)}
+                    onDelete={() => setDeleteTarget(source)}
                   />
                 ))}
               </div>
             </Panel>
-          </section>
+          </section>}
 
-          <section className="mt-10">
-            <SectionHeading
-              icon={<Globe2 className="h-3.5 w-3.5" />}
-              label="自定义节目源"
-              title="第三方节目源"
-              hint="由管理员添加 · 不预置社区数据"
-              action={
-                <button type="button" className="btn-ghost" onClick={openCreate}>
-                  <Plus className="h-3.5 w-3.5" />
-                  新增
-                </button>
-              }
-            />
-            {custom.length === 0 ? (
-              <EmptyState
-                icon={<Globe2 className="h-5 w-5" />}
-                title="还没有第三方节目源"
-                description="可以添加标准 XMLTV 地址，或添加带 URL 模板的 DIYP 接口。第三方节目源不会自动生成，也不会默认指向社区项目。"
-                action={
-                  <button type="button" className="btn-signal" onClick={openCreate}>
-                    <Plus className="h-3.5 w-3.5" />
-                    添加第一个第三方节目源
-                  </button>
-                }
-              />
-            ) : (
-              <Panel className="overflow-hidden">
+          {custom.length > 0 && <section className={official.length ? 'mt-10' : undefined}>
+            <PageHeader headingLevel={2} title="第三方节目源" />
+            <Panel className="overflow-hidden">
                 <div className="divide-y divide-white/[0.05]">
                   {custom.map((source) => (
                     <CustomSourceRow
@@ -264,15 +233,12 @@ export function SourcesPage() {
                     />
                   ))}
                 </div>
-              </Panel>
-            )}
-            <p className="mt-4 text-xs leading-5 text-white/45">
-              提示：社区/开源节目源只作为调研记录，不参与内置采集。若你自行添加，请确认对应数据的授权与使用条款。
-            </p>
-          </section>
+            </Panel>
+          </section>}
         </>
       )}
 
+      {officialOpen && <OfficialSourcesDialog onClose={() => setOfficialOpen(false)} />}
       <SourceFormModal
         open={modalOpen}
         editing={editing}
@@ -291,13 +257,15 @@ export function SourcesPage() {
       <Modal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title="删除第三方节目源"
-        description="该节目源的频道映射与由它写入的节目记录也会被清理，操作不可撤销。"
+        title={deleteTarget?.kind === 'official' ? '移除官方节目源' : '删除第三方节目源'}
+        description={deleteTarget?.kind === 'official'
+          ? '移除后停止采集，可在官方节目源列表中重新添加。历史节目按保留规则清理。'
+          : '该节目源的频道映射与由它写入的节目记录也会被清理，操作不可撤销。'}
       >
         <div className="rounded-2xl border border-signal-rose/20 bg-signal-rose/[0.05] p-4 text-sm text-white/83">
           <span className="font-medium text-white/90">{deleteTarget?.name}</span>
           <div className="mt-1 text-xs leading-5 text-white/58">
-            官方节目源不能删除，只能关闭采集。若该节目源正在运行，请等待任务结束。
+            若该节目源正在运行，请等待任务结束。
           </div>
         </div>
         <div className="mt-6 flex justify-end gap-2.5">
@@ -308,43 +276,13 @@ export function SourcesPage() {
             type="button"
             className="btn-danger"
             disabled={deleteSource.isPending}
-            onClick={() => deleteTarget && deleteSource.mutate(deleteTarget.id)}
+            onClick={() => deleteTarget && deleteSource.mutate(deleteTarget)}
           >
             {deleteSource.isPending ? <Spinner /> : <Trash2 className="h-3.5 w-3.5" />}
-            确认删除
+            {deleteTarget?.kind === 'official' ? '确认移除' : '确认删除'}
           </button>
         </div>
       </Modal>
-    </div>
-  )
-}
-
-function SectionHeading({
-  icon,
-  label,
-  title,
-  hint,
-  action,
-}: {
-  icon: ReactNode
-  label: string
-  title: string
-  hint: string
-  action?: ReactNode
-}) {
-  return (
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <div className="flex items-center gap-2 text-xs font-medium tracking-[0.08em] text-white/45">
-          {icon}
-          {label}
-        </div>
-        <div className="mt-1.5 flex items-baseline gap-3">
-          <h2 className="font-display text-[22px] font-semibold tracking-[-0.04em] text-white">{title}</h2>
-          <span className="text-xs text-white/45">{hint}</span>
-        </div>
-      </div>
-      {action}
     </div>
   )
 }
@@ -426,7 +364,9 @@ function SourceControls({
           type="button"
           className="icon-btn hover:border-signal-rose/30 hover:text-rose-200"
           onClick={onDelete}
-          title="删除节目源"
+          disabled={running || patching}
+          title={source.kind === 'official' ? '移除节目源' : '删除节目源'}
+          aria-label={source.kind === 'official' ? '移除节目源' : '删除节目源'}
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
@@ -466,6 +406,7 @@ function OfficialSourceRow({
   running,
   onPatch,
   onRun,
+  onDelete,
 }: {
   source: Source
   index: number
@@ -473,6 +414,7 @@ function OfficialSourceRow({
   running: boolean
   onPatch: (payload: Partial<Source>) => void
   onRun: () => void
+  onDelete: () => void
 }) {
   const status = statusInfo(source)
   return (
@@ -505,6 +447,7 @@ function OfficialSourceRow({
         running={running}
         onPatch={onPatch}
         onRun={onRun}
+        onDelete={onDelete}
       />
     </div>
   )

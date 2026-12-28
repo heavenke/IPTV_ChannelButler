@@ -2,7 +2,7 @@ name: iptv-channelbutler
 
 services:
   app:
-    image: ${CHANNELBUTLER_IMAGE:-iptv-channelbutler:2.1.1}
+    image: ${CHANNELBUTLER_IMAGE:-iptv-channelbutler:2.1.2}
     build:
       context: .
       args:
@@ -16,7 +16,7 @@ services:
       INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       INITIAL_ADMIN_PASSWORD_FILE: ${INITIAL_ADMIN_PASSWORD_FILE:-}
-      ENABLE_OFFICIAL_SOURCES: ${ENABLE_OFFICIAL_SOURCES:-true}
+      ENABLE_OFFICIAL_SOURCES: ${ENABLE_OFFICIAL_SOURCES:-false}
       ENABLE_PRESET_LOGOS: ${ENABLE_PRESET_LOGOS:-true}
     ports:
       - "${CHANNELBUTLER_BIND_ADDRESS:-0.0.0.0}:${CHANNELBUTLER_PORT:-7870}:8000"

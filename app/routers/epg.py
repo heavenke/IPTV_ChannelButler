@@ -16,6 +16,7 @@ from fastapi import Depends
 from ..database import get_session
 from ..models import Channel, ChannelSource, Program
 from ..program_titles import prefer_simplified_programs
+from ..services.channel_library import absolute_logo
 
 
 router = APIRouter(prefix="/api/epg", tags=["epg"])
@@ -59,7 +60,7 @@ async def _build_xml(session: AsyncSession, request: Request) -> bytes:
         node = ET.SubElement(tv, "channel", {"id": channel.xmltv_id})
         ET.SubElement(node, "display-name", {"lang": "zh"}).text = channel.name
         if channel.logo_url:
-            ET.SubElement(node, "icon", {"src": channel.logo_url})
+            ET.SubElement(node, "icon", {"src": absolute_logo(channel.logo_url, str(request.base_url))})
 
     rows = (
         await session.execute(
@@ -123,7 +124,7 @@ async def _find_channel(session: AsyncSession, query: str) -> Channel | None:
         return None
     channels = (
         await session.execute(
-            select(Channel).options(
+            select(Channel).where(Channel.programs.any()).options(
                 selectinload(Channel.mappings).selectinload(ChannelSource.source)
             )
         )
@@ -140,6 +141,7 @@ async def _find_channel(session: AsyncSession, query: str) -> Channel | None:
             if (
                 mapping.source_channel_id.lower() == lowered
                 or _normalize(mapping.source_channel_id) == normalized
+                or _normalize(mapping.source_channel_name) == normalized
             ):
                 return channel
 

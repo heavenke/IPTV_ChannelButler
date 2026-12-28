@@ -155,10 +155,6 @@
   @apply tabular-nums text-white/50;
 }
 
-.group-filter {
-  @apply max-w-48 min-w-0 cursor-grab select-none active:cursor-grabbing;
-}
-
 .channel-grid {
   @apply grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 min-[1320px]:grid-cols-6;
 }
@@ -169,10 +165,6 @@
 
 .channel-card-active {
   @apply border-signal-violet/45 bg-signal-violet/10 hover:border-signal-violet/60 hover:bg-signal-violet/[0.14];
-}
-
-.drop-target {
-  @apply border-signal-violet/80 ring-1 ring-signal-violet/60;
 }
 
 .channel-select {
@@ -229,29 +221,6 @@
 
 .channel-count {
   @apply mt-0.5 text-[11px] tabular-nums leading-4 text-white/60;
-}
-
-.channel-order {
-  @apply absolute right-1.5 top-2 flex items-center gap-1;
-}
-
-.channel-order .icon-btn {
-  @apply h-[22px] w-[22px] rounded-md;
-}
-
-.channel-grip {
-  @apply hidden shrink-0 cursor-grab text-white/45 sm:block;
-}
-
-@media (hover: hover) {
-  .channel-order {
-    @apply opacity-0 transition-opacity;
-  }
-
-  .channel-card:hover .channel-order,
-  .channel-card:focus-within .channel-order {
-    @apply opacity-100;
-  }
 }
 
 .channel-pagination {

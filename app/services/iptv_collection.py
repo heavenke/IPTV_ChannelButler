@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ipaddress import ip_address
 import json
 import os
 import re
@@ -21,33 +22,56 @@ from ..channel_names import channel_identity
 from ..collectors import gdct_iptv
 from ..config import data_dir
 from ..database import SessionLocal
-from ..models import Channel, ChannelSource, IptvLiveChannel, IptvLiveGroup, IptvLiveLine, IptvLiveMerge, LiveChannel, LiveGroup, LiveSource, Program, Setting, Source
+from ..models import Channel, ChannelSource, IptvChannelBinding, IptvLiveChannel, IptvLiveGroup, IptvLiveLine, IptvLiveMerge, LiveChannel, LiveGroup, LiveSource, Program, Setting, Source
 from .live_status import recompute_live_status
 
 
 IPTV_PROVIDER = "gdct_iptv"
 IPTV_SOURCE_KEY = "private_gdct_iptv"
+IPTV_ENABLED_SETTING = "iptv_collection_enabled"
+IPTV_TASK_TYPE = "iptv_collect"
+IPTV_TASK_TITLE = "广东电信 IPTV 采集"
 SNAPSHOT_KEY = "iptv_last_catalogue"
 GUIDE_KEY = "iptv_last_guide"
 LAYOUT_KEY = "iptv_live_placement"
 NAMES_KEY = "iptv_custom_channel_names"
 
 
-class IptvOptions(BaseModel):
+async def iptv_collection_enabled(session) -> bool:
+    row = await session.get(Setting, IPTV_ENABLED_SETTING)
+    if row is not None:
+        return bool(row.value)
+    # Upgrades keep an already configured instance active. New sites opt in.
+    enabled = await session.scalar(select(Source.enabled).where(Source.key == IPTV_SOURCE_KEY))
+    return bool(enabled)
+
+
+class IptvChannelOptions(BaseModel):
+    include_epg: bool = False
+    multicast_enabled: bool = False
+    multicast_merge: bool = True
+    multicast_group: str = Field(default="广东电信组播", max_length=160)
+    rtsp_enabled: bool = False
+    rtsp_merge: bool = True
+    rtsp_group: str = Field(default="广东电信单播", max_length=160)
+
+    @field_validator("multicast_group", "rtsp_group")
+    @classmethod
+    def group_format(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("组名不能为空")
+        return value
+
+
+class IptvOptions(IptvChannelOptions):
     auth_method: Literal["pppoe"] = "pppoe"
     domain: str = Field(default="", max_length=255)
     port: int = Field(default=32051, ge=1, le=65535)
     fcc: str = Field(default="", max_length=255)
     interval_hours: int = Field(default=6, ge=1, le=168, strict=True)
     schedule_enabled: bool = False
-    include_epg: bool = False
-    multicast_enabled: bool = False
-    multicast_merge: bool = True
-    multicast_group: str = Field(default="广东电信组播", max_length=160)
-    rtsp_enabled: bool = False
     rtsp_forward: bool = False
-    rtsp_merge: bool = True
-    rtsp_group: str = Field(default="广东电信单播", max_length=160)
 
     @field_validator("domain")
     @classmethod
@@ -55,6 +79,15 @@ class IptvOptions(BaseModel):
         value = value.strip().rstrip("/")
         if not value:
             return ""
+        if "://" not in value:
+            try:
+                address = ip_address(value)
+            except ValueError:
+                pass
+            else:
+                if address.version == 6:
+                    value = f"[{address}]"
+            value = f"http://{value}"
         try:
             url = urlsplit(value)
             if url.scheme in {"http", "https"} and url.hostname and url.username is None and url.port is None and not (url.path or url.query or url.fragment):
@@ -62,7 +95,7 @@ class IptvOptions(BaseModel):
                     return value
         except ValueError:
             pass
-        raise ValueError("分发域名须为 HTTP(S) 源地址，端口单独填写")
+        raise ValueError("请填写分发域名/IP，端口单独填写")
 
     @field_validator("fcc")
     @classmethod
@@ -75,22 +108,10 @@ class IptvOptions(BaseModel):
             return f"{host}:{int(port)}"
         raise ValueError("FCC 须为主机:端口")
 
-    @field_validator("multicast_group", "rtsp_group")
-    @classmethod
-    def group_format(cls, value: str) -> str:
-        value = " ".join(value.split())
-        if not value:
-            raise ValueError("组名不能为空")
-        return value
-
     @model_validator(mode="after")
     def valid_configuration(self) -> IptvOptions:
         if (self.multicast_enabled or self.rtsp_forward) and not self.domain:
-            raise ValueError("启用组播分发或单播转发时须填写分发域名")
-        if self.multicast_enabled and self.rtsp_enabled and self.multicast_group == self.rtsp_group and (
-            not self.multicast_merge or not self.rtsp_merge
-        ):
-            raise ValueError("独立的组播与单播分组须使用不同名称")
+            raise ValueError("启用组播分发或单播转发时须填写分发域名/IP")
         return self
 
 
@@ -186,9 +207,9 @@ async def set_value(session, key: str, value: object) -> None:
         setting.value = value
 
 
-async def remember_channel_name(session, channel_id: int, name: str) -> None:
+async def remember_channel_names(session, channel_ids: list[int], name: str) -> None:
     keys = (await session.scalars(select(IptvLiveLine.key).join(IptvLiveLine.source)
-                                 .where(LiveSource.channel_id == channel_id))).all()
+                                 .where(LiveSource.channel_id.in_(channel_ids)))).all()
     if keys:
         row = await session.get(Setting, NAMES_KEY, with_for_update=True)
         names = dict(row.value) if row else {}
@@ -305,6 +326,10 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
         select(ChannelSource.source_channel_id, Channel.xmltv_id).join(Channel, ChannelSource.channel_id == Channel.id)
         .where(ChannelSource.source_id == source_id)
     )).all())
+    registered_names = dict((await session.execute(
+        select(IptvChannelBinding.provider_id, Channel.name)
+        .join(Channel, Channel.id == IptvChannelBinding.channel_id)
+    )).all())
     modes = {
         "multicast": (options.multicast_enabled, options.multicast_merge, options.multicast_group),
         "rtsp": (options.rtsp_enabled, options.rtsp_merge, options.rtsp_group),
@@ -331,7 +356,8 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
         existing_matches = [item for item in candidates if item.id not in own_channels]
         reference = next((item for item in existing_matches if item.group_id is not None), None)
         reference = reference or next(iter(existing_matches), None)
-        name = saved_name or (reference.name if reference else row["name"])
+        registered_name = registered_names.get(row["epg_id"])
+        name = registered_name or saved_name or (reference.name if reference else row["name"])
         url = row["address"]
         catchup = row.get("catchup") or None
         if row["kind"] == "multicast":
@@ -344,6 +370,8 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
         group = groups.get(group_name)
         channel = channels_by_id.get(merged_channels.get(row["key"]))
         policy = layout[row["kind"]]
+        if channel is None and prior is not None and registered_name:
+            channel = prior
         if channel is None and prior and old_layout.get(row["kind"], policy) == policy:
             if merge and prior.group_id not in isolated_ids:
                 channel = reference if reference and prior.id in own_channels and prior.id not in customized_channels else prior
@@ -379,7 +407,7 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
                 by_group_name[(group.id, name.casefold())] = channel
                 match_index[key].append(channel)
                 next_source[channel.id] = 0
-        if reference and not saved_name and channel.id in own_channels and channel.id not in customized_channels and channel.name != name:
+        if reference and not registered_name and not saved_name and channel.id in own_channels and channel.id not in customized_channels and channel.name != name:
             target_name = (channel.group_id, name.casefold())
             exact = by_group_name.get(target_name)
             if exact is not None and exact.id != channel.id:
@@ -437,6 +465,11 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
     await set_value(session, LAYOUT_KEY, layout)
     if saved_names_setting and saved_names != saved_names_setting.value:
         await set_value(session, NAMES_KEY, saved_names)
+    from .channel_library import bind_catalogue, refresh_live_channels, sync_channel_groups
+
+    await bind_catalogue(session, iptv_rows=lines)
+    await sync_channel_groups(session)
+    await refresh_live_channels(session)
     await recompute_live_status(session)
     return stats
 
@@ -467,6 +500,10 @@ async def run_collection(service, source: Source, start: datetime, end: datetime
                 if not counts[kind] and previous:
                     lines.extend(item for item in previous.value.get("lines", []) if item["kind"] == kind and not is_legacy_supplement(item))
             await set_value(session, SNAPSHOT_KEY, {"lines": lines, "counts": counts, "channels": len(channels)})
+            from .channel_library import bind_catalogue, sync_channel_groups
+
+            await bind_catalogue(session, iptv_rows=lines)
+            await sync_channel_groups(session)
             published = await sync_live(session, options, values.get("proxy_token", ""), lines, source.id)
             await session.commit()
         await logger.log("iptv", f"直播列表已同步 · 组播 {published['multicast']} · 单播 {published['rtsp']}", "success")

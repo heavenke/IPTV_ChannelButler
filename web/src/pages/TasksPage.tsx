@@ -18,6 +18,7 @@ import { toast } from 'sonner'
 import { clsx } from 'clsx'
 import { EmptyState, PageHeader, Panel, Skeleton, Spinner, StatusDot } from '../components/ui'
 import { api } from '../lib/api'
+import { taskPages } from '../lib/navigation'
 import { clockTime, dateTime, relativeTime, statusLabel, statusTone, taskTypeLabel, triggerLabel } from '../lib/format'
 import type { Task, TaskLog, TaskStatus } from '../lib/types'
 
@@ -85,6 +86,7 @@ export function TasksPage() {
 
   const rerun = useMutation({
     mutationFn: async (task: Task) => {
+      if (task.type === 'iptv_collect') return api.runIptv()
       if (task.type === 'collect' && task.source_id) return api.runTask(task.source_id)
       if (task.type === 'cleanup') return api.cleanup()
       if (task.type === 'live_check') return api.checkAllLive()
@@ -109,8 +111,7 @@ export function TasksPage() {
   return (
     <div>
       <PageHeader
-        title="任务与日志"
-        description="节目采集、直播源检测、聚合去重和清理都会记录为任务。运行中的任务通过实时日志推送，不需要刷新页面。"
+        title="任务管理" tabs={taskPages} tabsLabel="任务管理分页"
         actions={
           <>
             <button

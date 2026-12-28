@@ -26,6 +26,7 @@ import {
   Spinner,
 } from '../components/ui'
 import { api } from '../lib/api'
+import { distributionRoutes } from '../lib/distributionRoutes'
 import { copyText } from '../lib/format'
 import type { ChannelLogo } from '../lib/types'
 
@@ -43,6 +44,8 @@ export function LogosPage() {
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [editingLogo, setEditingLogo] = useState<ChannelLogo | null>(null)
   const [editName, setEditName] = useState('')
+  const [editFile, setEditFile] = useState<File | null>(null)
+  const [editPreview, setEditPreview] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<ChannelLogo | null>(null)
 
   const logos = useQuery({
@@ -69,9 +72,20 @@ export function LogosPage() {
     if (page > pageCount - 1) setPage(Math.max(0, pageCount - 1))
   }, [page, pageCount])
 
+  useEffect(() => {
+    if (!editFile) {
+      setEditPreview('')
+      return
+    }
+    const url = URL.createObjectURL(editFile)
+    setEditPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [editFile])
+
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['logos'] })
     queryClient.invalidateQueries({ queryKey: ['live-channels'] })
+    queryClient.invalidateQueries({ queryKey: ['channel-library'] })
     queryClient.invalidateQueries({ queryKey: ['dashboard'] })
   }
 
@@ -108,12 +122,14 @@ export function LogosPage() {
   const rename = useMutation({
     mutationFn: async () => {
       if (!editingLogo) throw new Error('台标不存在')
-      return api.renameLogo(editingLogo.id, editName.trim())
+      return editFile ? api.replaceLogo(editingLogo.id, editName.trim(), editFile)
+        : api.renameLogo(editingLogo.id, editName.trim())
     },
     onSuccess: () => {
       refresh()
       setEditingLogo(null)
-      toast.success('台标名称已更新')
+      setEditFile(null)
+      toast.success('台标已更新')
     },
     onError: (error: Error) => toast.error(error.message),
   })
@@ -153,10 +169,9 @@ export function LogosPage() {
     <div>
       <PageHeader
         title="台标库"
-        description="管理预置与自定义台标，供频道关联和分发使用。"
         actions={
           <>
-            <Link to="/logos/distribution" className="btn-ghost">
+            <Link to={distributionRoutes.logos} className="btn-ghost">
               <Images className="h-3.5 w-3.5" />
               台标分发
             </Link>
@@ -352,8 +367,10 @@ export function LogosPage() {
                       <button
                         type="button"
                         className="icon-btn h-7 w-7"
-                        title="重命名"
+                        title="编辑台标"
+                        aria-label={'编辑台标 ' + logo.name}
                         onClick={() => {
+                          setEditFile(null)
                           setEditingLogo(logo)
                           setEditName(logo.name)
                         }}
@@ -463,9 +480,9 @@ export function LogosPage() {
 
       <Modal
         open={Boolean(editingLogo)}
-        onClose={() => setEditingLogo(null)}
-        title="重命名台标"
-        description="仅修改台标库中的显示名称，不会改动 image 文件名；按频道名直链会同步使用新名称。"
+        onClose={() => { if (!rename.isPending) { setEditFile(null); setEditingLogo(null) } }}
+        title="编辑台标"
+        description="可修改名称或上传新图片替换当前台标。"
       >
         <form className="space-y-4" onSubmit={submitRename}>
           <div>
@@ -477,18 +494,28 @@ export function LogosPage() {
               autoFocus
             />
           </div>
+          {editingLogo && (
+            <img className="h-24 w-full rounded-lg border border-white/10 bg-ink-950/50 object-contain p-2"
+              src={editPreview || editingLogo.image_url} alt={editPreview ? '替换图片预览' : '当前台标预览'} />
+          )}
+          <label className="block">
+            <span className="field-label">上传替换图片（可选）</span>
+            <input className="field" type="file" accept="image/png,image/jpeg,image/webp,image/gif"
+              disabled={rename.isPending} onChange={(event) => setEditFile(event.target.files?.[0] ?? null)} />
+            <span className="mt-1 block text-xs text-white/55">PNG、JPEG、WebP 或 GIF，最大 5 MB。</span>
+          </label>
           <div className="flex justify-end gap-2.5 pt-1">
             <button
               type="button"
               className="btn-ghost"
-              onClick={() => setEditingLogo(null)}
+              onClick={() => { setEditFile(null); setEditingLogo(null) }}
               disabled={rename.isPending}
             >
               取消
             </button>
             <button type="submit" className="btn-signal" disabled={rename.isPending}>
               {rename.isPending && <Spinner />}
-              保存名称
+              保存修改
             </button>
           </div>
         </form>

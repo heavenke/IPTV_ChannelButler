@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 
 
 class Settings(BaseSettings):
@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     database_backend: Literal["sqlite", "postgresql"] | None = None
     data_dir: str = "./data"
     channel_icon_dir: str | None = None
-    enable_official_sources: bool = True
+    enable_official_sources: bool = False
     enable_preset_logos: bool = True
     initial_admin_username: str | None = None
     initial_admin_password: SecretStr | None = None

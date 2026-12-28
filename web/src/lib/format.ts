@@ -81,8 +81,9 @@ export function statusTone(status: string): string {
 }
 
 const taskTypeLabels: Record<string, string> = {
-  collect: '节目源采集',
-  all: '批量采集',
+  collect: '节目单采集',
+  iptv_collect: 'IPTV采集',
+  all: '批量节目单采集',
   cleanup: '数据清理',
   live_check: '直播线路检测',
 }

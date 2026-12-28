@@ -11,11 +11,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.collectors import gdct_iptv
 from app.database import Base
-from app.models import Channel, ChannelSource, IptvLiveLine, LiveChannel, LiveGroup, LiveSource, Program, Setting, Source
+from app.models import Channel, ChannelSource, IptvLiveLine, LiveChannel, LiveChannelBinding, LiveGroup, LiveSource, Program, Setting, Source, Task, TaskLog
+from app.routers.iptv import channel_catalogue, save_configuration, update_channel_options
 from app.routers.live import patch_channel
+from app.serializers import task_dict
 from app.schemas import LiveChannelPatch
-from app.services.iptv_collection import GUIDE_KEY, IPTV_SOURCE_KEY, SNAPSHOT_KEY, IptvOptions, distribution_url, remove_legacy_supplements, rtsp_distribution_url, sync_live
+from app.services.iptv_collection import GUIDE_KEY, IPTV_SOURCE_KEY, SNAPSHOT_KEY, IptvChannelOptions, IptvOptions, distribution_url, remove_legacy_supplements, rtsp_distribution_url, sync_live
 from app.services.live_playlist import build_m3u
+from app.services.tasks import TaskManager
 from app.services.live_status import recompute_live_status
 
 
@@ -98,55 +101,35 @@ async def mark_detected(session):
 
 
 class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
-    async def test_standalone_groups_reuse_existing_channel_name_and_keep_manual_rename(self):
+    async def test_multicast_and_rtsp_share_the_master_name_and_group(self):
         engine = create_async_engine('sqlite+aiosqlite://')
         self.addAsyncCleanup(engine.dispose)
-
-        @event.listens_for(engine.sync_engine, 'connect')
-        def fk(connection, record):
-            connection.execute('PRAGMA foreign_keys=ON')
-
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         options = IptvOptions(domain='http://iptv.example.test', multicast_enabled=True, rtsp_enabled=True,
                               multicast_merge=False, rtsp_merge=False)
-        provider_name = 'CCTV -1综合高清'
         lines = [
-            {'kind': 'multicast', 'key': 'mc:op:1:0', 'name': provider_name, 'address': '239.77.0.86:5146', 'epg_id': '1'},
-            {'kind': 'rtsp', 'key': 'rtsp:1', 'name': provider_name, 'address': 'rtsp://example.test/old', 'epg_id': '1'},
+            {'kind': 'multicast', 'key': 'mc:op:1:0', 'name': 'CCTV -1综合高清', 'address': '239.77.0.86:5146', 'epg_id': '1'},
+            {'kind': 'rtsp', 'key': 'rtsp:1', 'name': 'CCTV -1综合高清', 'address': 'rtsp://example.test/old', 'epg_id': '1'},
         ]
-
-        async def channels_by_group(session):
-            return {group: (name, id_) for group, name, id_ in (await session.execute(
-                select(LiveGroup.name, LiveChannel.name, LiveChannel.id).join(LiveChannel, LiveGroup.id == LiveChannel.group_id)
-            )).all()}
-
         async with sessions() as session:
             await sync_live(session, options, '', lines, 1)
             await session.commit()
-            original = await channels_by_group(session)
-            main = LiveGroup(name='央视频道', channels=[LiveChannel(name='CCTV1', sources=[LiveSource(url='http://example.test/manual')])])
-            session.add(main)
-            await session.commit()
-            await sync_live(session, options, '', lines, 1)
-            await session.commit()
-            renamed = await channels_by_group(session)
-            for group in (options.multicast_group, options.rtsp_group):
-                self.assertEqual(renamed[group], ('CCTV1', original[group][1]))
-            self.assertEqual(renamed['央视频道'][0], 'CCTV1')
+            channels = (await session.scalars(select(LiveChannel).order_by(LiveChannel.id))).all()
+            group = LiveGroup(name='央视频道')
+            session.add(group)
+            await session.flush()
+            await patch_channel(channels[0].id, LiveChannelPatch(name='我的综合频道', group_id=group.id), session=session)
 
-            rtsp_id = renamed[options.rtsp_group][1]
-            await patch_channel(rtsp_id, LiveChannelPatch(name='我的回看频道'), session=session)
             lines[1]['address'] = 'rtsp://example.test/new'
             options.multicast_merge = True
             await sync_live(session, options, '', lines, 1)
             await session.commit()
-            final = await channels_by_group(session)
-            self.assertEqual(final[options.rtsp_group], ('我的回看频道', rtsp_id))
-            self.assertNotIn(options.multicast_group, final)
-            multicast = await session.get(IptvLiveLine, 'mc:op:1:0')
-            self.assertEqual((await session.get(LiveSource, multicast.live_source_id)).channel_id, final['央视频道'][1])
+            updated = (await session.scalars(select(LiveChannel))).all()
+            self.assertEqual({(item.name, item.group_id) for item in updated}, {('我的综合频道', group.id)})
+            self.assertEqual(len(set((await session.scalars(select(LiveChannelBinding.channel_id))).all())), 1)
+            self.assertEqual((await session.scalars(select(Channel.name))).all(), ['我的综合频道'])
 
     async def test_upgrade_removes_only_legacy_supplement_records(self):
         engine = create_async_engine('sqlite+aiosqlite://')
@@ -218,24 +201,20 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
         async with sessions() as session:
             await sync_live(session, options, '', lines('239.77.0.86:5146', 'old'), 1)
             await session.commit()
-            channels = (await session.execute(select(LiveGroup.name, LiveChannel.id)
-                                             .join(LiveChannel, LiveGroup.id == LiveChannel.group_id))).all()
-            original_ids = dict(channels)
-            await patch_channel(original_ids['广东电信组播'], LiveChannelPatch(name='自定义组播台'), session=session)
-            await patch_channel(original_ids['广东电信单播'], LiveChannelPatch(name='自定义单播台'), session=session)
+            first = await session.scalar(select(LiveChannel.id).order_by(LiveChannel.id).limit(1))
+            await patch_channel(first, LiveChannelPatch(name='自定义卫视'), session=session)
             await sync_live(session, options, '', lines('239.77.0.87:5146', 'new'), 1)
             await session.commit()
-            updated = dict((await session.execute(select(LiveChannel.name, LiveChannel.id))).all())
-            self.assertEqual(updated, {'自定义组播台': original_ids['广东电信组播'], '自定义单播台': original_ids['广东电信单播']})
+            self.assertEqual(set((await session.scalars(select(LiveChannel.name))).all()), {'自定义卫视'})
             await mark_detected(session)
             content = await build_m3u(session, base_url='http://epg.example.test')
-            self.assertIn('自定义组播台\nhttp://iptv.example.test:32051/udp/239.77.0.87:5146', content)
-            self.assertIn('自定义单播台\nrtsp://example.test/live?accountinfo=new', content)
+            self.assertIn('自定义卫视\nhttp://iptv.example.test:32051/udp/239.77.0.87:5146', content)
+            self.assertIn('自定义卫视\nrtsp://example.test/live?accountinfo=new', content)
             await sync_live(session, IptvOptions(), '', lines('239.77.0.87:5146', 'new'), 1)
             await session.commit()
             await sync_live(session, options, '', lines('239.77.0.88:5146', 'final'), 1)
             await session.commit()
-            self.assertEqual(set((await session.scalars(select(LiveChannel.name))).all()), {'自定义组播台', '自定义单播台'})
+            self.assertEqual(set((await session.scalars(select(LiveChannel.name))).all()), {'自定义卫视'})
 
     async def test_refresh_reuses_source_and_separation_preserves_manual_channel(self):
         engine = create_async_engine('sqlite+aiosqlite://')
@@ -266,12 +245,12 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
             await sync_live(session, IptvOptions(rtsp_enabled=True, rtsp_merge=False, rtsp_group='独立单播'), '', [line], 1)
             await session.commit()
             new_source = await session.get(LiveSource, source_id)
-            self.assertNotEqual(new_source.channel_id, manual_id)
+            self.assertEqual(new_source.channel_id, manual_id)
             self.assertEqual(new_source.url, line['address'])
             self.assertIsNone(new_source.is_alive)
             await mark_detected(session)
             content = await build_m3u(session, base_url='http://epg.example.test')
-            self.assertIn('group-title="独立单播" catchup="default"', content)
+            self.assertIn('group-title="手工分组" catchup="default"', content)
             self.assertNotIn('accountinfo=old', content)
             await patch_channel(new_source.channel_id, LiveChannelPatch(name='自定义名字'), session=session)
             forwarding = IptvOptions(domain='http://iptv.example.test', fcc='192.0.2.20:8027',
@@ -295,3 +274,92 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
             await session.commit()
             self.assertEqual([row.url for row in (await session.scalars(select(LiveSource))).all()], ['https://example.test/manual'])
             self.assertEqual([row.name for row in (await session.scalars(select(LiveGroup))).all()], ['手工分组'])
+
+
+
+class IptvChannelLibraryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sync_settings_are_independent_and_catalogue_hides_stream_urls(self):
+        engine = create_async_engine("sqlite+aiosqlite://")
+        self.addAsyncCleanup(engine.dispose)
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        connection_form = {
+            "account": "fixture-user", "password": "fixture-password", "mac": "00:11:22:33:44:55",
+            "domain": "http://relay.example.test", "interval_hours": 8,
+        }
+        lines = [
+            {"kind": "rtsp", "key": "rtsp:12", "epg_id": "12", "name": "示例频道",
+             "address": "rtsp://fixture.example.test/live?accountinfo=private-fixture"},
+            {"kind": "multicast", "key": "mc:op:12:0", "epg_id": "12", "name": "示例频道",
+             "address": "239.1.1.1:1234"},
+        ]
+
+        async with sessions() as session:
+            await save_configuration(connection_form, session=session)
+            session.add(Setting(key=SNAPSHOT_KEY, value={"channels": 1, "lines": lines}))
+            await session.commit()
+            updated = await update_channel_options(
+                IptvChannelOptions(rtsp_enabled=True, rtsp_group="测试单播", include_epg=True), session=session,
+            )
+            self.assertTrue(updated["options"]["rtsp_enabled"])
+            self.assertTrue(updated["options"]["include_epg"])
+            self.assertEqual(updated["options"]["interval_hours"], 8)
+            self.assertTrue(updated["password_configured"])
+
+            result = await channel_catalogue(session=session)
+            channel = await session.scalar(select(LiveChannel))
+            self.assertEqual(result, {"items": [{
+                "id": "12", "name": "示例频道", "multicast": 1, "rtsp": 1,
+                "live_channels": [{"id": channel.id, "name": channel.name}],
+            }]})
+
+            without_secret = {**connection_form, "password": None, "interval_hours": 12}
+            saved = await save_configuration(without_secret, session=session)
+            self.assertEqual(saved["options"]["interval_hours"], 12)
+            self.assertTrue(saved["options"]["rtsp_enabled"])
+            self.assertEqual(saved["options"]["rtsp_group"], "测试单播")
+            self.assertTrue(saved["options"]["include_epg"])
+            self.assertTrue(saved["password_configured"])
+
+    async def test_master_switch_controls_queued_iptv_tasks_and_keeps_their_title(self):
+        engine = create_async_engine("sqlite+aiosqlite://")
+        self.addAsyncCleanup(engine.dispose)
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        runner = AsyncMock()
+        manager = TaskManager(runner)
+        async with sessions() as session:
+            from app.services.iptv_collection import IPTV_ENABLED_SETTING, IPTV_PROVIDER, IPTV_TASK_TITLE, iptv_collection_enabled
+
+            self.assertFalse(await iptv_collection_enabled(session))
+            source = Source(key=IPTV_SOURCE_KEY, kind="iptv", provider=IPTV_PROVIDER, name=IPTV_TASK_TITLE, enabled=True)
+            session.add(source)
+            await session.commit()
+            self.assertTrue(await iptv_collection_enabled(session))
+            setting = Setting(key=IPTV_ENABLED_SETTING, value=False)
+            session.add(setting)
+            await session.commit()
+
+            with patch("app.services.tasks.SessionLocal", sessions):
+                with self.assertRaisesRegex(ValueError, "IPTV 采集已在系统设置中关闭"):
+                    await manager.enqueue_source(source.id)
+                setting.value = True
+                await session.commit()
+                task_id, reused = await manager.enqueue_source(source.id)
+                self.assertFalse(reused)
+                task = await session.get(Task, task_id)
+                self.assertEqual((task_dict(task)["type"], task.source_name), ("iptv_collect", IPTV_TASK_TITLE))
+                legacy = Task(type="collect", source_name=IPTV_TASK_TITLE)
+                self.assertEqual(task_dict(legacy)["type"], "iptv_collect")
+
+                setting.value = False
+                await session.commit()
+                await manager._process(task_id)
+                await session.refresh(task)
+                self.assertEqual(task.status, "skipped")
+                self.assertIn("采集已关闭", task.error)
+                log = await session.scalar(select(TaskLog).where(TaskLog.task_id == task_id))
+                self.assertIn("未执行", log.message)
+                runner.run_source.assert_not_awaited()

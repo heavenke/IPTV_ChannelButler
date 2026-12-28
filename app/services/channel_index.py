@@ -10,11 +10,13 @@ from ..models import Channel
 class ChannelMatchIndex:
     """In-memory index of existing channels keyed by smart identity."""
 
-    def __init__(self, channels: Iterable[Channel]) -> None:
+    def __init__(self, channels: Iterable[Channel], aliases: Iterable[tuple[str, int]] = ()) -> None:
         self.channels = list(channels)
         self.by_key: dict[str, list[Channel]] = defaultdict(list)
         self.regional_by_base: dict[str, list[Channel]] = defaultdict(list)
         self.keys: set[str] = set()
+        by_id = {channel.id: channel for channel in self.channels}
+        self.aliases = {key: by_id[channel_id] for key, channel_id in aliases if channel_id in by_id}
         for channel in self.channels:
             self.add(channel)
 
@@ -41,6 +43,8 @@ class ChannelMatchIndex:
         candidates = self.by_key.get(identity.key)
         if candidates:
             return self._pick(candidates)
+        if previous := self.aliases.get(identity.key):
+            return previous
         if allow_base_fallback and identity.region is None and len(identity.base) >= 4:
             regional = self.regional_by_base.get(identity.base, [])
             if len({channel.id for channel in regional}) == 1:

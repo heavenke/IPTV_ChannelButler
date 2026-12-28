@@ -47,6 +47,7 @@ class RunRequest(BaseModel):
 
 class SettingsPatch(BaseModel):
     scheduler_enabled: bool | None = None
+    iptv_collection_enabled: bool | None = None
     retention_days: int | None = Field(default=None, ge=1, le=7)
     collect_days: int | None = Field(default=None, ge=1, le=7)
     live_check_enabled: bool | None = None
@@ -89,7 +90,8 @@ class LiveChannelMerge(BaseModel):
 
 
 class LiveSourceCreate(BaseModel):
-    channel_id: int
+    channel_id: int | None = Field(default=None, gt=0)
+    catalog_channel_id: int | None = Field(default=None, gt=0)
     url: str = Field(min_length=8, max_length=4000)
     label: str = Field(default="", max_length=120)
     logo_id: int | None = None

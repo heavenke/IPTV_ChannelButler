@@ -20,9 +20,11 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
-import { Badge, PageHeader, Panel, Spinner, Toggle } from '../components/ui'
+import { Badge, Panel, Spinner, Toggle } from '../components/ui'
 import { api } from '../lib/api'
+import { distributionRoutes } from '../lib/distributionRoutes'
 import { copyText } from '../lib/format'
+import { DistributionToolbar } from './DistributionCenterPage'
 
 export function LiveDistributionPage() {
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
@@ -90,9 +92,7 @@ export function LiveDistributionPage() {
 
   return (
     <div>
-      <PageHeader
-        title="直播分发"
-        description="发布按分组和频道顺序排列的 TXT 与 M3U 直播列表。M3U 会附带已配置的频道台标。"
+      <DistributionToolbar
         actions={
           <>
             <Link to="/live" className="btn-ghost">
@@ -141,10 +141,9 @@ export function LiveDistributionPage() {
             <ShieldCheck className="h-4 w-4" />
           </div>
           <div>
-            <div className="eyebrow">分发开关</div>
-            <h2 className="mt-1.5 font-display text-[21px] font-semibold tracking-[-0.04em] text-white">
-              直播分发
-            </h2>
+            <h3 className="mt-1.5 font-display text-[21px] font-semibold tracking-[-0.04em] text-white">
+              直播订阅开关
+            </h3>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-white/58">
               开启后，播放器可通过订阅地址获取直播列表。
             </p>
@@ -194,9 +193,9 @@ export function LiveDistributionPage() {
             </div>
             <div>
               <div className="eyebrow">分发选项</div>
-              <h2 className="mt-1.5 font-display text-[21px] font-semibold tracking-[-0.04em] text-white">
+              <h3 className="mt-1.5 font-display text-[21px] font-semibold tracking-[-0.04em] text-white">
                 TXT / M3U 输出控制
-              </h2>
+              </h3>
               <p className="mt-1 max-w-2xl text-sm leading-6 text-white/58">
                 按线路状态、分组和 TXT 格式选项生成订阅地址。
               </p>
@@ -298,9 +297,9 @@ export function LiveDistributionPage() {
           <div className="flex items-center justify-between border-b border-white/[0.06] p-5">
             <div>
               <div className="eyebrow">在线测试</div>
-              <h2 className="mt-1.5 font-display text-[21px] font-semibold tracking-[-0.04em] text-white">
+              <h3 className="mt-1.5 font-display text-[21px] font-semibold tracking-[-0.04em] text-white">
                 输出预览
-              </h2>
+              </h3>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -355,9 +354,9 @@ export function LiveDistributionPage() {
 
         <Panel className="flex h-full flex-col p-5 sm:p-6">
           <div className="eyebrow">接入提示</div>
-          <h2 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
+          <h3 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
             分发说明
-          </h2>
+          </h3>
           <div className="mt-5 space-y-4">
             <Note
               icon={<FileText className="h-4 w-4" />}
@@ -386,7 +385,7 @@ export function LiveDistributionPage() {
           </div>
           <div className="mt-auto rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4 text-xs leading-5 text-white/58">
             台标直链与映射接口请到
-            <Link to="/logos/distribution" className="mx-1 text-white/78 underline decoration-white/20 underline-offset-2 hover:text-white">
+            <Link to={distributionRoutes.logos} className="mx-1 text-white/78 underline decoration-white/20 underline-offset-2 hover:text-white">
               台标分发
             </Link>
             查看；频道与线路管理在
@@ -443,9 +442,9 @@ function PlaylistCard({
           {disabled ? '直播分发已关闭' : label}
         </Badge>
       </div>
-      <h2 className="mt-4 font-display text-[24px] font-semibold tracking-[-0.045em] text-white">
+      <h3 className="mt-4 font-display text-[24px] font-semibold tracking-[-0.045em] text-white">
         {title}
-      </h2>
+      </h3>
       <p className="mt-2 min-h-[48px] text-xs leading-5 text-white/58">{description}</p>
       <div className="mt-5 flex items-center gap-2 rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2.5">
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-white/58" title={url}>

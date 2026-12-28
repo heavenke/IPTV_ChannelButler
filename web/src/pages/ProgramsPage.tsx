@@ -15,6 +15,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { EmptyState, PageHeader, Panel, Skeleton } from '../components/ui'
 import { api } from '../lib/api'
+import { epgPages } from '../lib/navigation'
+import { channelLibraryPath } from '../lib/channelLibraryRoutes'
 import { clockTime, localDateInput, shiftDate } from '../lib/format'
 
 const PAGE_SIZE = 80
@@ -32,7 +34,7 @@ export function ProgramsPage() {
     if (channel) setChannelId(channel)
   }, [searchParams])
 
-  const channels = useQuery({ queryKey: ['channels', 'all'], queryFn: () => api.channels({ limit: 2000 }) })
+  const channels = useQuery({ queryKey: ['channels', 'all'], queryFn: () => api.channels({ limit: 2000, with_programmes: true }) })
   const programs = useQuery({
     queryKey: ['programs', date, channelId, deferredSearch, offset],
     queryFn: () =>
@@ -79,14 +81,14 @@ export function ProgramsPage() {
   return (
     <div>
       <PageHeader
-        title="节目单"
-        description="浏览已合并、去重后的节目。简体中文优先：同一频道同一时段有简体节目时隐藏繁体节目，仅有繁体时保留。时间按北京时间显示；同开始时间保留优先级更高的节目源。"
-        actions={
+        title="节目单" tabs={epgPages} tabsLabel="EPG 分页"
+        actions={<>
+          <Link to={channelLibraryPath} className="btn-ghost">频道库</Link>
           <button type="button" className="btn-ghost" onClick={() => programs.refetch()}>
             <RefreshCw className={clsx('h-3.5 w-3.5', programs.isFetching && 'animate-spin')} />
             刷新
           </button>
-        }
+        </>}
       />
 
       <Panel className="overflow-hidden">

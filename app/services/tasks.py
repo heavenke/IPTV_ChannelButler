@@ -8,6 +8,7 @@ from sqlalchemy import select
 from ..database import SessionLocal
 from ..models import Source, Task, TaskLog
 from .collection import CollectionService, TaskLogger, collection_service, utcnow
+from .iptv_collection import IPTV_PROVIDER, IPTV_TASK_TITLE, IPTV_TASK_TYPE, iptv_collection_enabled
 
 
 class TaskManager:
@@ -61,15 +62,20 @@ class TaskManager:
     async def enqueue_source(self, source_id: int, trigger: str = "manual") -> tuple[int, bool]:
         async with self._enqueue_lock:
             async with SessionLocal() as session:
-                source = await session.get(Source, source_id)
+                source = await session.get(Source, source_id, with_for_update=True)
                 if source is None:
                     raise ValueError("节目源不存在")
+                is_iptv = source.provider == IPTV_PROVIDER
+                if is_iptv and not await iptv_collection_enabled(session):
+                    raise ValueError("IPTV 采集已在系统设置中关闭")
                 if not source.enabled:
                     raise ValueError("该节目源已关闭采集")
+                collect_type = IPTV_TASK_TYPE if is_iptv else "collect"
+                active_types = (IPTV_TASK_TYPE, "collect") if is_iptv else ("collect",)
                 active = (
                     await session.execute(
                         select(Task).where(
-                            Task.type == "collect",
+                            Task.type.in_(active_types),
                             Task.source_id == source_id,
                             Task.status.in_(["queued", "running"]),
                         )
@@ -82,9 +88,9 @@ class TaskManager:
                         await session.commit()
                     return active.id, True
                 task = Task(
-                    type="collect",
+                    type=collect_type,
                     source_id=source.id,
-                    source_name=source.name,
+                    source_name=IPTV_TASK_TITLE if is_iptv else source.name,
                     trigger=trigger,
                     status="queued",
                 )
@@ -193,6 +199,14 @@ class TaskManager:
             task = await session.get(Task, task_id)
             if task is None or task.status != "queued":
                 return
+            is_iptv = task.type == IPTV_TASK_TYPE or (task.type == "collect" and task.source_name == IPTV_TASK_TITLE)
+            if is_iptv and not await iptv_collection_enabled(session):
+                task.status = "skipped"
+                task.error = "IPTV 采集已关闭，任务未执行"
+                task.finished_at = utcnow()
+                session.add(TaskLog(task_id=task.id, ts=task.finished_at, level="warn", stage="system", message=task.error))
+                await session.commit()
+                return
             task.status = "running"
             task.started_at = utcnow()
             task.finished_at = None
@@ -208,7 +222,7 @@ class TaskManager:
         stats: dict = {}
 
         try:
-            if task_type == "collect":
+            if task_type in ("collect", IPTV_TASK_TYPE):
                 if source_id is None:
                     raise ValueError("采集任务缺少节目源")
                 await logger.log("system", f"执行任务 #{task_id} · {source_name}", "info")
@@ -223,7 +237,7 @@ class TaskManager:
                 async with SessionLocal() as session:
                     sources = (
                         await session.execute(
-                            select(Source).where(Source.enabled.is_(True)).order_by(Source.id)
+                            select(Source).where(Source.enabled.is_(True), Source.provider != IPTV_PROVIDER).order_by(Source.id)
                         )
                     ).scalars().all()
                     source_ids = [(source.id, source.name) for source in sources]

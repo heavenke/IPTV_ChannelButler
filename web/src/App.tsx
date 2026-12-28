@@ -1,13 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, RefreshCw } from 'lucide-react'
 import { lazy, Suspense } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { LogoMark } from './components/Logo'
 import { Skeleton } from './components/ui'
 import { api } from './lib/api'
+import { channelLibraryPath } from './lib/channelLibraryRoutes'
+import { distributionRoutes } from './lib/distributionRoutes'
 import { LoginPage, SetupPage } from './pages/AuthPages'
-import { ChannelsPage } from './pages/ChannelsPage'
+import { ChannelLibraryPage } from './pages/ChannelLibraryPage'
+import { DistributionCenterPage } from './pages/DistributionCenterPage'
 import { DistributionPage } from './pages/DistributionPage'
 import { LiveDistributionPage } from './pages/LiveDistributionPage'
 import { IptvPage } from './pages/IptvPage'
@@ -17,9 +20,15 @@ import { OverviewPage } from './pages/OverviewPage'
 import { ProgramsPage } from './pages/ProgramsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { SourcesPage } from './pages/SourcesPage'
+import { TaskSchedulePage } from './pages/TaskSchedulePage'
 import { TasksPage } from './pages/TasksPage'
 
 const LivePage = lazy(() => import('./pages/LivePage'))
+
+function PageRedirect({ to }: { to: string }) {
+  const { search, hash } = useLocation()
+  return <Navigate to={{ pathname: to, search, hash }} replace />
+}
 
 function Splash() {
   return (
@@ -76,9 +85,17 @@ export function App() {
         <Route index element={<OverviewPage />} />
         <Route path="sources" element={<SourcesPage />} />
         <Route path="tasks" element={<TasksPage />} />
-        <Route path="channels" element={<ChannelsPage />} />
+        <Route path="tasks/schedule" element={<TaskSchedulePage />} />
+        <Route path={channelLibraryPath} element={<ChannelLibraryPage />} />
+        <Route path="channel-library/:section" element={<PageRedirect to={channelLibraryPath} />} />
+        <Route path="channels" element={<PageRedirect to={channelLibraryPath} />} />
         <Route path="programs" element={<ProgramsPage />} />
-        <Route path="distribution" element={<DistributionPage />} />
+        <Route element={<DistributionCenterPage />}>
+          <Route path={distributionRoutes.live} element={<LiveDistributionPage />} />
+          <Route path={distributionRoutes.epg} element={<DistributionPage />} />
+          <Route path={distributionRoutes.logos} element={<LogoDistributionPage />} />
+        </Route>
+        <Route path="distribution" element={<PageRedirect to={distributionRoutes.epg} />} />
         <Route
           path="live"
           element={(
@@ -87,10 +104,11 @@ export function App() {
             </Suspense>
           )}
         />
-        <Route path="live/distribution" element={<LiveDistributionPage />} />
-        <Route path="live/iptv" element={<IptvPage />} />
+        <Route path="live/distribution" element={<PageRedirect to={distributionRoutes.live} />} />
+        <Route path="iptv" element={<IptvPage />} />
+        <Route path="live/iptv" element={<PageRedirect to="/iptv" />} />
         <Route path="logos" element={<LogosPage />} />
-        <Route path="logos/distribution" element={<LogoDistributionPage />} />
+        <Route path="logos/distribution" element={<PageRedirect to={distributionRoutes.logos} />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

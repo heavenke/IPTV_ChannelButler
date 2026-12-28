@@ -1,0 +1,208 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FolderCog, Pencil, Plus, Search, Trash2, Tv } from 'lucide-react'
+import { useDeferredValue, useState, type FormEvent } from 'react'
+import { toast } from 'sonner'
+import { LogoPicker } from '../components/LogoPicker'
+import { ConfirmDialog, EmptyState, Modal, PageHeader, Panel, Skeleton, Spinner } from '../components/ui'
+import { api } from '../lib/api'
+import type { CatalogChannel, CatalogGroup } from '../lib/types'
+
+const PAGE_SIZE = 24
+
+export function ChannelLibraryPage() {
+  const client = useQueryClient()
+  const [search, setSearch] = useState('')
+  const [group, setGroup] = useState('')
+  const [page, setPage] = useState(1)
+  const [editor, setEditor] = useState<CatalogChannel | null | undefined>()
+  const [groupManager, setGroupManager] = useState(false)
+  const [remove, setRemove] = useState<CatalogChannel | null>(null)
+  const query = useDeferredValue(search.trim())
+
+  const catalogue = useQuery({
+    queryKey: ['channel-library', query, group, page],
+    queryFn: () => api.channelLibrary({
+      q: query || undefined,
+      group_id: group && group !== 'ungrouped' ? Number(group) : undefined,
+      ungrouped: group === 'ungrouped',
+      limit: PAGE_SIZE,
+      offset: (page - 1) * PAGE_SIZE,
+    }),
+  })
+  const groups = useQuery({ queryKey: ['channel-library-groups'], queryFn: api.channelLibraryGroups })
+  const items = catalogue.data?.items ?? []
+  const total = catalogue.data?.total ?? 0
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE))
+
+  function refresh() {
+    for (const key of ['channel-library', 'channel-library-groups', 'live-channels', 'live-groups', 'channels', 'dashboard']) {
+      void client.invalidateQueries({ queryKey: [key] })
+    }
+  }
+
+  const removeChannel = useMutation({
+    mutationFn: api.deleteCatalogChannel,
+    onSuccess: () => { setRemove(null); refresh(); toast.success('频道已删除') },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  return (
+    <div>
+      <PageHeader title="频道库"
+        actions={<>
+          <button type="button" className="btn-ghost" onClick={() => setGroupManager(true)}><FolderCog size={15} />分组管理</button>
+          <button type="button" className="btn-signal" onClick={() => setEditor(null)}><Plus size={15} />新建频道</button>
+        </>}
+      />
+      <Panel className="overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-white/10 p-4 sm:flex-row">
+          <label className="relative sm:w-80">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/45" />
+            <input className="field pl-9" type="search" aria-label="搜索频道" placeholder="搜索频道名称"
+              value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} />
+          </label>
+          <select className="field sm:w-48" aria-label="频道分组" value={group}
+            onChange={(event) => { setGroup(event.target.value); setPage(1) }}>
+            <option value="">全部分组</option>
+            <option value="ungrouped">未分组</option>
+            {(groups.data?.items ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </div>
+        {catalogue.isLoading ? <Skeleton className="m-4 h-48" /> : catalogue.isError ? (
+          <EmptyState icon={<Tv size={18} />} title="频道库加载失败" action={<button type="button" className="btn-ghost" onClick={() => catalogue.refetch()}>重试</button>} />
+        ) : !items.length ? (
+          <EmptyState icon={<Tv size={18} />} title="没有匹配的频道" />
+        ) : (
+          <ul className="divide-y divide-white/[0.06]">
+            {items.map((item) => (
+              <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-white/10 bg-white/5 text-white/60">
+                    {item.logo_id ? <img className="h-full w-full object-contain p-1" src={item.logo_image_url ?? '/api/logo/id/' + item.logo_id} alt="" loading="lazy" /> : <Tv size={16} aria-hidden="true" />}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold" title={item.name}>{item.name}</div>
+                    <div className="truncate text-xs text-white/55">{item.group_name || '未分组'}</div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button className="btn-ghost" type="button" aria-label={'编辑频道 ' + item.name} onClick={() => setEditor(item)}><Pencil size={14} />编辑</button>
+                  <button className="icon-btn hover:text-rose-200" type="button" aria-label={'删除频道 ' + item.name} onClick={() => setRemove(item)}><Trash2 size={14} /></button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {total > 0 && <div className="flex flex-wrap items-center gap-3 border-t border-white/10 p-4 text-xs text-white/60">
+          <div className="flex items-center gap-2">
+            <button type="button" className="icon-btn" aria-label="上一页" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={15} /></button>
+            <span>{page} / {lastPage}</span>
+            <button type="button" className="icon-btn" aria-label="下一页" disabled={page >= lastPage} onClick={() => setPage(page + 1)}><ChevronRight size={15} /></button>
+          </div>
+          <span>共 {total} 个频道</span>
+        </div>}
+      </Panel>
+      {editor !== undefined && <ChannelForm channel={editor} groups={groups.data?.items ?? []} onClose={() => setEditor(undefined)}
+        onSaved={() => { refresh(); setEditor(undefined) }} />}
+      {groupManager && <GroupForm groups={groups.data?.items ?? []} onClose={() => setGroupManager(false)}
+        onChange={() => { refresh(); setGroup(''); setPage(1) }} />}
+      <ConfirmDialog open={Boolean(remove)} title="删除频道" description={'确认删除「' + (remove?.name ?? '') + '」？'}
+        confirmLabel="删除" loading={removeChannel.isPending} onCancel={() => setRemove(null)}
+        onConfirm={() => { if (remove) removeChannel.mutate(remove.id) }} />
+    </div>
+  )
+}
+
+function ChannelForm({ channel, groups, onClose, onSaved }: {
+  channel: CatalogChannel | null
+  groups: CatalogGroup[]
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [name, setName] = useState(channel?.name ?? '')
+  const [groupId, setGroupId] = useState(channel?.group_id ?? null)
+  const [logo, setLogo] = useState(channel?.logo_id ?? null)
+  const save = useMutation({
+    mutationFn: () => {
+      const payload = { name: name.trim(), group_id: groupId, ...(channel && logo === channel.logo_id ? {} : { logo_id: logo }) }
+      return channel ? api.updateCatalogChannel(channel.id, payload) : api.createCatalogChannel(payload)
+    },
+    onSuccess: () => { toast.success('频道已保存'); onSaved() },
+    onError: (error: Error) => toast.error(error.message),
+  })
+  return (
+    <Modal open onClose={onClose} title={channel ? '编辑频道' : '新建频道'} width="max-w-lg">
+      <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (name.trim()) save.mutate() }}>
+        <label className="block"><span className="field-label">频道名称</span>
+          <input className="field" required maxLength={200} value={name} onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="block"><span className="field-label">所属分组</span>
+          <select className="field" value={groupId ?? ''} onChange={(event) => setGroupId(event.target.value ? Number(event.target.value) : null)}>
+            <option value="">未分组</option>
+            {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+          </select>
+        </label>
+        <div><span className="field-label">频道台标</span><LogoPicker value={logo} onChange={setLogo} /></div>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-ghost" onClick={onClose}>取消</button>
+          <button type="submit" className="btn-signal" disabled={!name.trim() || save.isPending}>
+            {save.isPending && <Spinner />}保存
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function GroupForm({ groups, onClose, onChange }: {
+  groups: CatalogGroup[]
+  onClose: () => void
+  onChange: () => void
+}) {
+  const [name, setName] = useState('')
+  const [editing, setEditing] = useState<number | null>(null)
+  const [target, setTarget] = useState<CatalogGroup | null>(null)
+  const action = useMutation({
+    mutationFn: async (operation: 'save' | 'delete' | number[]) => {
+      if (Array.isArray(operation)) return api.reorderLiveGroups(operation)
+      if (operation === 'delete' && target) return api.deleteCatalogGroup(target.id)
+      if (editing !== null) return api.updateLiveGroup(editing, { name: name.trim() })
+      return api.createLiveGroup({ name: name.trim() })
+    },
+    onSuccess: () => { onChange(); setName(''); setEditing(null); setTarget(null) },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  function move(index: number, direction: -1 | 1) {
+    const next = index + direction
+    const ids = groups.map((item) => item.id)
+    if (next >= 0 && next < ids.length) {
+      const item = ids.splice(index, 1)[0]
+      ids.splice(next, 0, item)
+      action.mutate(ids)
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title="分组管理" width="max-w-xl" description="分组供全站频道共用。">
+      <form className="mb-3 flex gap-2" onSubmit={(event: FormEvent) => { event.preventDefault(); if (name.trim()) action.mutate('save') }}>
+        <input className="field" aria-label="分组名称" maxLength={160} placeholder="分组名称" value={name} onChange={(event) => setName(event.target.value)} required />
+        <button className="btn-signal shrink-0" type="submit" disabled={!name.trim() || action.isPending}>{editing === null ? '新增分组' : '保存名称'}</button>
+      </form>
+      <ul className="max-h-80 divide-y divide-white/10 overflow-y-auto">
+        {groups.map((item, index) => <li key={item.id} className="flex items-center justify-between gap-2 py-2">
+          <div className="min-w-0"><p className="truncate text-sm">{item.name}</p><p className="text-xs text-white/55">{item.channel_count} 个频道</p></div>
+          <div className="flex shrink-0 gap-1">
+            <button className="icon-btn" type="button" aria-label={'上移分组 ' + item.name} onClick={() => move(index,-1)} disabled={index === 0 || action.isPending}><ChevronUp size={14} /></button>
+            <button className="icon-btn" type="button" aria-label={'下移分组 ' + item.name} onClick={() => move(index,1)} disabled={index === groups.length - 1 || action.isPending}><ChevronDown size={14} /></button>
+            <button className="icon-btn" type="button" aria-label={'重命名分组 ' + item.name} onClick={() => { setEditing(item.id); setName(item.name) }}><Pencil size={14} /></button>
+            <button className="icon-btn hover:text-rose-200" type="button" aria-label={'删除分组 ' + item.name} onClick={() => setTarget(item)}><Trash2 size={14} /></button>
+          </div>
+        </li>)}
+      </ul>
+      <ConfirmDialog open={Boolean(target)} title="删除分组"
+        description={'删除「' + (target?.name ?? '') + '」后，组内频道将归为未分组。'}
+        confirmLabel="删除分组" loading={action.isPending} onCancel={() => setTarget(null)} onConfirm={() => action.mutate('delete')} />
+    </Modal>
+  )
+}

@@ -17,15 +17,17 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
-import { Badge, PageHeader, Panel, Spinner } from '../components/ui'
+import { Badge, Panel, Spinner } from '../components/ui'
 import { api } from '../lib/api'
+import { channelLibraryPath } from '../lib/channelLibraryRoutes'
 import { copyText, localDateInput } from '../lib/format'
+import { DistributionToolbar } from './DistributionCenterPage'
 
 type Format = 'diyp' | 'tvbox' | 'xmltv'
 
 export function DistributionPage() {
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  const channels = useQuery({ queryKey: ['channels', 'all'], queryFn: () => api.channels({ limit: 2000 }) })
+  const channels = useQuery({ queryKey: ['channels', 'all'], queryFn: () => api.channels({ limit: 2000, with_programmes: true }) })
   const [channelName, setChannelName] = useState('')
   const [date, setDate] = useState(localDateInput())
   const [format, setFormat] = useState<Format>('diyp')
@@ -72,10 +74,7 @@ export function DistributionPage() {
 
   return (
     <div>
-      <PageHeader
-        title="EPG 分发管理"
-        description="同一份合并后的节目库，同时提供 XMLTV、DIYP 与 TVBox 兼容格式。所有 EPG 分发接口均无需登录。"
-      />
+      <DistributionToolbar />
 
       <Panel className="signal-glow flex flex-col gap-4 overflow-hidden p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="flex items-center gap-4">
@@ -137,9 +136,9 @@ export function DistributionPage() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="eyebrow">在线测试</div>
-                <h2 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
+                <h3 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
                   接口测试
-                </h2>
+                </h3>
               </div>
               <div className="flex rounded-xl border border-white/[0.07] bg-black/20 p-1">
                 {(['diyp', 'tvbox', 'xmltv'] as const).map((item) => (
@@ -233,9 +232,9 @@ export function DistributionPage() {
 
         <Panel className="flex h-full flex-col p-5 sm:p-6">
           <div className="eyebrow">接入提示</div>
-          <h2 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
+          <h3 className="mt-2 font-display text-[22px] font-semibold tracking-[-0.04em] text-white">
             接入说明
-          </h2>
+          </h3>
           <div className="mt-5 space-y-4">
             <Note
               icon={<FileCode2 className="h-4 w-4" />}
@@ -264,7 +263,7 @@ export function DistributionPage() {
           </div>
           <div className="mt-auto rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4 pt-4 text-xs leading-5 text-white/58">
             想确认频道对应的 XMLTV ID，可以到
-            <Link to="/channels" className="mx-1 text-white/78 underline decoration-white/20 underline-offset-2 hover:text-white">
+            <Link to={channelLibraryPath} className="mx-1 text-white/78 underline decoration-white/20 underline-offset-2 hover:text-white">
               频道库
             </Link>
             查看。分享地址时，请确保客户端能访问当前服务的 IP 和端口。
@@ -305,7 +304,7 @@ function FormatCard({
         </div>
         <Badge>{label}</Badge>
       </div>
-      <h2 className="mt-4 font-display text-[24px] font-semibold tracking-[-0.045em] text-white">{title}</h2>
+      <h3 className="mt-4 font-display text-[24px] font-semibold tracking-[-0.045em] text-white">{title}</h3>
       <p className="mt-2 min-h-[48px] text-xs leading-5 text-white/58">{description}</p>
       <div className="mt-5 space-y-2">
         {endpoints.map((endpoint) => (

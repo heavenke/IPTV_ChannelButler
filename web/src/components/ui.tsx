@@ -1,3 +1,4 @@
+import { NavLink } from 'react-router-dom'
 import { X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useEffect, useId, useRef, type HTMLAttributes, type ReactNode } from 'react'
@@ -82,27 +83,59 @@ export function StatusDot({ tone = 'mint', pulse = false }: { tone?: string; pul
 
 export function PageHeader({
   title,
-  description,
   actions,
+  headingLevel = 1,
+  tabs,
+  tabsLabel = '页面分页',
 }: {
   title: string
-  description?: string
   actions?: ReactNode
+  headingLevel?: 1 | 2
+  tabs?: readonly { to: string; label: string }[]
+  tabsLabel?: string
 }) {
+  const Heading = headingLevel === 1 ? 'h1' : 'h2'
+  const compact = headingLevel === 2 && !tabs
   return (
-    <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+    <div className={compact ? 'mb-2.5 flex flex-wrap items-center justify-between gap-2' : 'mb-5'}>
       <div className="min-w-0 max-w-3xl lg:flex-1">
-        <h1 className="font-display text-[25px] font-semibold leading-tight text-white sm:text-[30px]">
+        <Heading className={clsx(
+          'font-display font-semibold leading-tight text-white',
+          headingLevel === 1 ? 'text-[25px] sm:text-[30px]' : 'text-xl sm:text-[23px]',
+        )}>
           {title}
-        </h1>
-        {description && (
-          <p className="mt-1.5 max-w-2xl text-[13px] leading-6 text-white/65">{description}</p>
-        )}
+        </Heading>
       </div>
-      {actions && (
-        <div className="flex flex-wrap items-center gap-2 lg:justify-end">{actions}</div>
+      {(tabs || actions) && (
+        <div className={compact ? "ml-auto" : "mt-4 flex flex-wrap items-center gap-3"}>
+          {tabs && <SectionTabs label={tabsLabel} tabs={tabs} />}
+          {actions && <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{actions}</div>}
+        </div>
       )}
     </div>
+  )
+}
+
+export function SectionTabs({ label, tabs }: {
+  label: string
+  tabs: readonly { to: string; label: string }[]
+}) {
+  return (
+    <nav
+      aria-label={label}
+      className="grid auto-cols-fr grid-flow-col gap-1 rounded-xl border border-white/10 bg-ink-850/80 p-1 sm:w-fit"
+    >
+      {tabs.map(({ to, label }) => (
+        <NavLink
+          key={to}
+          to={to}
+          end
+          className="flex min-h-10 items-center justify-center whitespace-nowrap rounded-lg px-2 text-[13px] font-medium text-white/65 transition hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-violet aria-[current=page]:bg-signal-violet/[0.16] aria-[current=page]:text-violet-200 sm:px-5"
+        >
+          {label}
+        </NavLink>
+      ))}
+    </nav>
   )
 }
 

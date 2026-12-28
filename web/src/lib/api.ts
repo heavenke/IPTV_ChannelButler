@@ -1,10 +1,15 @@
 import type {
   AppSettings,
   AuthStatus,
+  CatalogChannel,
+  CatalogGroup,
   Channel,
   ChannelLogo,
   Dashboard,
   DatabaseBackend,
+  IptvCatalogueChannel,
+  IptvChannelOptions,
+  IptvSchedule,
   IptvSettings,
   IptvSettingsWrite,
   LiveChannel,
@@ -84,8 +89,13 @@ export const api = {
   dashboard: () => request<Dashboard>('/api/dashboard'),
   iptvSettings: () => request<IptvSettings>('/api/iptv'),
   saveIptv: (payload: IptvSettingsWrite) => request<IptvSettings>('/api/iptv', json('PUT', payload)),
-  updateIptvEpg: (enabled: boolean) => request<IptvSettings>('/api/iptv/epg', json('PATCH', { enabled })),
+  iptvChannelCatalogue: () => request<{ items: IptvCatalogueChannel[] }>('/api/iptv/channels'),
+  updateIptvChannelOptions: (payload: Partial<IptvChannelOptions>) =>
+    request<IptvSettings>('/api/iptv/channels', json('PATCH', payload)),
+  updateIptvSchedule: (payload: IptvSchedule) => request<IptvSettings>('/api/iptv/schedule', json('PATCH', payload)),
   runIptv: () => request<{ item: Task; reused: boolean }>('/api/iptv/run', { method: 'POST' }),
+  officialSources: () => request<{ items: { key: string; name: string; description: string; added: boolean }[] }>('/api/sources/official'),
+  addOfficialSources: (keys: string[]) => request<{ added: string[] }>('/api/sources/official', json('POST', { keys })),
   sources: () => request<{ items: Source[] }>('/api/sources'),
   updateSource: (id: number, payload: Partial<Source>) =>
     request<{ item: Source }>(`/api/sources/${id}`, json('PATCH', payload)),
@@ -121,8 +131,10 @@ export const api = {
     smart_group?: string
     source_id?: number
     limit?: number
+    with_programmes?: boolean
   }) => {
     const search = new URLSearchParams()
+    if (params?.with_programmes) search.set('with_programmes', 'true')
     if (params?.q) search.set('q', params.q)
     if (params?.group) search.set('group', params.group)
     if (params?.smart_group) search.set('smart_group', params.smart_group)
@@ -174,6 +186,21 @@ export const api = {
   updateSettings: (payload: Partial<AppSettings>) =>
     request<AppSettings>('/api/settings', json('PATCH', payload)),
   cleanup: () => request<{ item: Task; reused: boolean }>('/api/maintenance/cleanup', { method: 'POST' }),
+
+  channelLibrary: (params: { q?: string; group_id?: number; ungrouped?: boolean; limit?: number; offset?: number } = {}) => {
+    const search = new URLSearchParams()
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined) search.set(key, String(value))
+    })
+    return request<{ total: number; items: CatalogChannel[] }>('/api/channel-library?' + search.toString())
+  },
+  channelLibraryGroups: () => request<{ items: CatalogGroup[] }>('/api/channel-library/groups'),
+  createCatalogChannel: (payload: { name: string; group_id: number | null; logo_id?: number | null }) =>
+    request<{ id: number }>('/api/channel-library', json('POST', payload)),
+  updateCatalogChannel: (id: number, payload: { name: string; group_id: number | null; logo_id?: number | null }) =>
+    request<{ id: number }>('/api/channel-library/' + id, json('PATCH', payload)),
+  deleteCatalogChannel: (id: number) => request<{ ok: boolean }>('/api/channel-library/' + id, { method: 'DELETE' }),
+  deleteCatalogGroup: (id: number) => request<{ ok: boolean }>('/api/channel-library/groups/' + id, { method: 'DELETE' }),
 
   liveGroups: () => request<{ items: LiveGroup[] }>('/api/live/groups'),
   livePreview: (sourceId: number, signal: AbortSignal) =>
@@ -248,7 +275,8 @@ export const api = {
     ),
 
   createLiveSource: (payload: {
-    channel_id: number
+    channel_id?: number
+    catalog_channel_id?: number
     url: string
     label?: string
     logo_id?: number | null
@@ -378,6 +406,12 @@ export const api = {
   },
   renameLogo: (id: number, name: string) =>
     request<{ item: ChannelLogo }>(`/api/logos/${id}`, json('PATCH', { name })),
+  replaceLogo: (id: number, name: string, file: File) => {
+    const form = new FormData()
+    form.append('name', name)
+    form.append('file', file)
+    return uploadRequest<{ item: ChannelLogo }>('/api/logos/' + id + '/replace', form)
+  },
   deleteLogo: (id: number) =>
     request<{ ok: boolean }>(`/api/logos/${id}`, { method: 'DELETE' }),
   syncLogos: () =>

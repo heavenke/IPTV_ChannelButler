@@ -6,13 +6,13 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..database import SessionLocal, get_session
 from ..deps import require_user
-from ..models import IptvLiveLine, IptvLiveMerge, LiveChannel, LiveGroup, LiveSource, Logo, Source, Task
+from ..models import Channel, ChannelGroupMembership, IptvLiveLine, IptvLiveMerge, LiveChannel, LiveChannelBinding, LiveGroup, LiveSource, Logo, Source, Task
 from ..schemas import (
     LiveChannelCreate,
     LiveChannelMerge,
@@ -26,7 +26,8 @@ from ..schemas import (
     LiveSourcePatch,
 )
 from ..serializers import iso, task_dict
-from ..services.iptv_collection import IPTV_SOURCE_KEY, remember_channel_name
+from ..services.channel_library import local_logo_id, master_for_live, move_master, rename_master, set_master_logo, sync_channel_groups
+from ..services.iptv_collection import IPTV_SOURCE_KEY
 from ..services.live_health import apply_probe_result, check_source
 from ..services.live_import import (
     MAX_IMPORT_BYTES,
@@ -109,7 +110,7 @@ def _logo_brief(logo: Logo | None) -> dict | None:
     return {
         "id": logo.id,
         "name": logo.name,
-        "image_url": f"/api/logo/id/{logo.id}",
+        "image_url": f"/api/logo/id/{logo.id}?v={int(logo.updated_at.timestamp() * 1000000)}",
     }
 
 
@@ -322,6 +323,8 @@ async def patch_group(
         name = _clean_name(payload.name, "频道分组名称", 160)
         await _ensure_group_name(session, name, exclude_id=group.id)
         group.name = name
+        masters = select(ChannelGroupMembership.channel_id).where(ChannelGroupMembership.group_id == group.id)
+        await session.execute(update(Channel).where(Channel.id.in_(masters)).values(group_name=name))
     if payload.sort_order is not None:
         group.sort_order = payload.sort_order
     if payload.enabled is not None:
@@ -447,9 +450,13 @@ async def list_channels(
     filtered.sort(key=sort_key)
     total = len(filtered)
     page = filtered[offset : offset + limit]
+    bindings = dict((await session.execute(
+        select(LiveChannelBinding.live_channel_id, LiveChannelBinding.channel_id)
+        .where(LiveChannelBinding.live_channel_id.in_([channel.id for channel in page]))
+    )).all()) if page else {}
     return {
         "total": total,
-        "items": [_channel_dict(channel) for channel in page],
+        "items": [{**_channel_dict(channel), "catalog_channel_id": bindings.get(channel.id)} for channel in page],
     }
 
 
@@ -496,6 +503,10 @@ async def create_channel(
         apply_probe_result(source, result)
         session.add(source)
         await session.flush()
+    master = await master_for_live(session, channel.id)
+    if logo_selected:
+        await set_master_logo(session, master, await session.get(Logo, payload.logo_id) if payload.logo_id else None)
+    await sync_channel_groups(session)
     await recompute_live_status(session)
     await session.commit()
     channel = await _load_channel(session, channel.id)
@@ -525,19 +536,18 @@ async def patch_channel(
             offer_merge=target_group_id == channel.group_id,
         )
 
+    master = await master_for_live(session, channel.id)
     if payload.name is not None:
-        if target_name != channel.name:
-            await remember_channel_name(session, channel.id, target_name)
-        channel.name = target_name
+        await rename_master(session, master, target_name)
     if "group_id" in payload.model_fields_set:
         group_changed = target_group_id != channel.group_id
-        channel.group_id = target_group_id
+        await move_master(session, master, await session.get(LiveGroup, target_group_id) if target_group_id else None)
         if group_changed and payload.sort_order is None:
             channel.sort_order = await _next_channel_sort_order(session, target_group_id)
     if "logo_id" in payload.model_fields_set:
         if payload.logo_id is not None and await session.get(Logo, payload.logo_id) is None:
             raise HTTPException(status_code=404, detail="台标不存在")
-        channel.logo_id = payload.logo_id
+        await set_master_logo(session, master, await session.get(Logo, payload.logo_id) if payload.logo_id else None)
     if payload.sort_order is not None:
         channel.sort_order = payload.sort_order
     if payload.enabled is not None:
@@ -810,23 +820,49 @@ async def create_source(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     url = _validate_url(payload.url)
-    channel = await _load_channel(session, payload.channel_id)
-    if channel is None:
-        raise HTTPException(status_code=404, detail="频道不存在")
+    if (payload.channel_id is None) == (payload.catalog_channel_id is None):
+        raise HTTPException(422, "请选择一个频道")
+    channel = None
+    master = None
+    if payload.catalog_channel_id is not None:
+        master = await session.get(Channel, payload.catalog_channel_id, with_for_update=True)
+        if master is None:
+            raise HTTPException(404, "频道不存在")
+        channel = await session.scalar(
+            select(LiveChannel).join(LiveChannelBinding)
+            .where(LiveChannelBinding.channel_id == master.id)
+            .order_by(LiveChannel.enabled.desc(), LiveChannel.id).limit(1)
+        )
+    else:
+        channel = await _load_channel(session, payload.channel_id)
+        if channel is None:
+            raise HTTPException(404, "频道不存在")
     logo_selected = "logo_id" in payload.model_fields_set
     if logo_selected and payload.logo_id is not None and await session.get(Logo, payload.logo_id) is None:
         raise HTTPException(status_code=404, detail="台标不存在")
-    duplicate = (
+    duplicate = channel is not None and (
         await session.execute(
             select(LiveSource.id).where(
                 LiveSource.channel_id == channel.id, LiveSource.url == url
             )
         )
     ).first()
-    if duplicate is not None:
+    if duplicate:
         raise HTTPException(status_code=409, detail="该频道已存在相同的直播源地址")
 
     result = await _detect_required_source(url)
+
+    if channel is None:
+        assert master is not None
+        member = await session.get(ChannelGroupMembership, master.id)
+        group_id = member.group_id if member else None
+        channel = LiveChannel(
+            name=master.name, logo_id=local_logo_id(master.logo_url), group_id=group_id,
+            sort_order=await _next_channel_sort_order(session, group_id), enabled=True,
+        )
+        session.add(channel)
+        await session.flush()
+        session.add(LiveChannelBinding(live_channel_id=channel.id, channel_id=master.id))
 
     source = LiveSource(
         channel_id=channel.id,
@@ -842,7 +878,8 @@ async def create_source(
     apply_probe_result(source, result)
     session.add(source)
     if logo_selected:
-        channel.logo_id = payload.logo_id
+        master = master or await master_for_live(session, channel.id)
+        await set_master_logo(session, master, await session.get(Logo, payload.logo_id) if payload.logo_id else None)
     await session.flush()
     await recompute_live_status(session)
     await session.commit()

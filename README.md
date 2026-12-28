@@ -39,6 +39,14 @@
 - **从管理到订阅都在同一处。** 直播、节目单和台标使用各自适合播放器的格式，管理端始终能查到它们的配置与更新结果。
 - **搬站带走整套数据。** 一份 ZIP 可保存账号、设置、节目单、直播线路、台标图片和任务记录，支持在 SQLite 与 PostgreSQL 部署之间恢复。
 
+新装默认没有节目源。在「节目源」页点击「添加节目源」，可以勾选官方节目源，或填写第三方 XMLTV / DIYP 地址。
+
+## 频道库与任务管理
+
+- 「频道库」位于「频道台标」之后，统一管理全站频道、分组和台标。IPTV 直播、IPTV 采集和节目单采集共同关联这套频道记录。直播分发仅输出有可分发线路的频道，节目单分发仅输出有节目的频道。
+- 「任务管理 → 调度与检测」提供自动采集、节目单覆盖、数据保留及直播线路检测设置，也可以手动清理和检测。
+- 「IPTV 直播」保留播放预览和线路操作。在「系统设置」开启 IPTV 采集后，「总览」后会出现独立采集入口，用于维护鉴权、网关和同步范围。采集计划和日志在「任务管理」查看。IPTV 采集仅测试过广东电信。
+
 ## 部署教程
 
 ### 1. 准备环境
@@ -76,7 +84,7 @@ ENABLE_PRESET_LOGOS=true
 | `INITIAL_ADMIN_PASSWORD` | 留空 | 和初始用户名一起配置，填写 8 至 256 字符的密码。 |
 | `INITIAL_ADMIN_PASSWORD_FILE` | 留空 | 使用 Docker secrets 时，填写容器内的密码文件路径。和密码环境变量任选一种。 |
 | `DATABASE_BACKEND` | `sqlite` | 使用已有 PostgreSQL 服务时改为 `postgresql`，并填写连接地址。 |
-| `ENABLE_OFFICIAL_SOURCES` | `true` | 只想添加自己的节目源时设为 `false`。 |
+| `ENABLE_OFFICIAL_SOURCES` | `false` | 如需部署时预置官方节目源，可显式设为 `true`。 |
 | `ENABLE_PRESET_LOGOS` | `true` | 只使用自定义台标时设为 `false`。使用此设置从源码构建时，镜像也会省略预置图片。 |
 | `COOKIE_SECURE` | `false` | 管理端通过 HTTPS 提供访问时设为 `true`。 |
 
@@ -90,14 +98,14 @@ docker compose ps
 ```
 
 也可以直接安装已构建的镜像。在 `.env` 中设置
-`CHANNELBUTLER_IMAGE=ghcr.io/heavenke/iptv_channelbutler:2.1.1`，然后运行：
+`CHANNELBUTLER_IMAGE=ghcr.io/heavenke/iptv_channelbutler:2.1.2`，然后运行：
 
 ```bash
 docker compose pull app
 docker compose up -d --no-build
 ```
 
-打开 `http://<服务器地址>:7870`，或者把端口换成你在 `.env` 中设置的值。登录后可以先到「直播源管理」导入播放列表，再到「节目源」添加或运行一次采集。首次检测和采集的进度可在「任务与日志」中查看。
+打开 `http://<服务器地址>:7870`，或者把端口换成你在 `.env` 中设置的值。登录后可以先到「直播源管理」导入播放列表，再到「节目源」添加或运行一次采集。首次检测和采集的进度可在「任务管理」中查看。
 
 如果需要检查容器状态：
 
@@ -121,7 +129,7 @@ DATABASE_URL='postgresql+asyncpg://channelbutler:your-password@db.example.net:54
 
 将反向代理的 HTTPS 入口指向服务器实际使用的端口，并保留原请求的 Host 和协议转发信息。站点通过 HTTPS 访问时可启用 `COOKIE_SECURE=true`。直播预览和任务日志需要流式响应，反向代理应允许这类请求持续连接。
 
-需要通过公网导入大型备份时，请调整反向代理的请求体大小上限和超时。应用接受最多 512 MB 的 ZIP 备份。管理接口和媒体预览需要管理员登录。直播订阅可在「直播分发」中开启，开启后无需登录。
+需要通过公网导入大型备份时，请调整反向代理的请求体大小上限和超时。应用接受最多 512 MB 的 ZIP 备份。管理接口和媒体预览需要管理员登录。在「分发管理」切换「直播分发」「节目单分发」和「台标分发」。直播订阅开启后无需登录。
 
 ### 6. 备份、恢复和更新
 
@@ -144,9 +152,9 @@ ZIP 可包含节目源凭据、IPTV 业务密码和转发令牌。请把备份�
 
 ### 2. 在频道管家启用采集和转发
 
-1. 打开「IPTV 直播 → IPTV 采集」，使用你已开通的业务账号、业务密码及对应机顶盒 MAC，先手动采集一次。在页面查看目录、组播和 RTSP 数量，失败时打开「任务与日志」查看采集阶段。
+1. 在「系统设置」开启 IPTV 采集，再打开主菜单中的「IPTV 采集」，使用你已开通的业务账号、业务密码及对应机顶盒 MAC，先手动采集一次。同步的频道可在「频道库」查看，采集进度可在「任务管理」查看。
 2. 按需打开「启用组播分发线路」「启用 RTSP 单播线路」和「加入 EPG 节目单」。选好合入已有分组或独立成组。采集完成后，到「直播源管理」检测线路，并选择一条播放预览。确认稳定后，可开启定时采集。
-3. 组播分发和 RTSP 转 HTTP 需要事先安装并配置 rtp2httpd。填写频道管家可访问的分发域名和端口，表单默认 **32051**，以 rtp2httpd 的实际监听值为准。已保存的端口可手动调整。网关配置了令牌时，在「rtp2httpd 鉴权」填入对应值。开启「单播转发」后，生成的直播与回看地址使用该 HTTP 网关。[rtp2httpd 配置](https://github.com/stackia/rtp2httpd/blob/main/rtp2httpd.conf)
+3. 组播分发和 RTSP 转 HTTP 需要事先安装并配置 rtp2httpd。填写频道管家可访问的「分发域名/IP」和端口，端口占位值为 **32051**，以 rtp2httpd 的实际监听值为准。已保存的端口可手动调整。网关配置了令牌时，在「rtp2httpd 鉴权」填入对应值。经 rtp2httpd 转发的直播与回看地址使用该 HTTP 网关。[rtp2httpd 配置](https://github.com/stackia/rtp2httpd/blob/main/rtp2httpd.conf)
 
 采集和检测由频道管家服务器发起，成功打开控制台只说明管理端口可达。能采集目录却无法播放时，优先检查 RTSP 媒体服务器的路由，以及 rtp2httpd 到上游的可达性。RTSP 直连预览在服务器上使用 FFmpeg 转封装为 MPEG-TS，保持原始音视频编码。H.264 / AAC 适合常见浏览器，其他编码的兼容性取决于浏览器和客户端。若直接从源码运行后端，可将 FFmpeg 加入 `PATH`，或用 `FFMPEG_PATH` 指定可执行文件。Docker 镜像已包含 FFmpeg。[FFmpeg RTSP 文档](https://ffmpeg.org/ffmpeg-protocols.html#rtsp)
 

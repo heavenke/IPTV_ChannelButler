@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from ..database import SessionLocal
 from ..models import Setting, Source, User
 from .collection import utcnow
-from .iptv_collection import IPTV_PROVIDER
+from .iptv_collection import IPTV_PROVIDER, iptv_collection_enabled
 from .tasks import TaskManager
 
 
@@ -82,6 +82,8 @@ class Scheduler:
                 await session.commit()
 
             query = select(Source).where(Source.enabled.is_(True), Source.schedule_enabled.is_(True))
+            if not await iptv_collection_enabled(session):
+                query = query.where(Source.provider != IPTV_PROVIDER)
             if not scheduler_enabled:
                 query = query.where(Source.provider == IPTV_PROVIDER)
             sources = (await session.scalars(query)).all()

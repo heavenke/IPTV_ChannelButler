@@ -137,10 +137,11 @@ class SiteBackupTests(unittest.IsolatedAsyncioTestCase):
         with ZipFile(current) as origin, ZipFile(legacy, "w") as output:
             manifest = json.loads(origin.read("manifest.json"))
             manifest["version"] = 1
-            manifest["tables"] = [name for name in manifest["tables"] if not name.startswith("iptv_")]
+            excluded = site_backup.IPTV_TABLES | site_backup.CHANNEL_LIBRARY_TABLES
+            manifest["tables"] = [name for name in manifest["tables"] if name not in excluded]
             output.writestr("manifest.json", json.dumps(manifest))
             for entry in origin.namelist():
-                if entry != "manifest.json" and not entry.startswith("database/iptv_"):
+                if entry != "manifest.json" and entry not in {f"database/{name}.jsonl" for name in excluded}:
                     output.writestr(entry, origin.read(entry))
         await site_backup.restore_backup(self.target, legacy)
         async with self.target.connect() as conn:

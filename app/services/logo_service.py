@@ -4,6 +4,7 @@ import asyncio
 import re
 import uuid
 from pathlib import Path
+from datetime import datetime, timezone
 
 from fastapi import UploadFile
 from sqlalchemy import func, select
@@ -15,6 +16,7 @@ from ..models import LiveChannel, Logo, Setting
 
 
 MAX_LOGO_BYTES = 5 * 1024 * 1024
+PRESET_REPLACEMENTS = 'preset_logo_replacements'
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 _MIME_BY_EXTENSION = {
     ".png": "image/png",
@@ -54,11 +56,19 @@ def logo_lookup_key(name: str) -> str:
 
 
 def logo_file_path(logo: Logo) -> Path:
+    if _is_stored_upload(logo):
+        return logo_upload_dir() / logo.filename
     directory = channel_icon_dir() if logo.is_preset else None
     bundled = directory / logo.filename if directory else None
     if bundled is not None and bundled.is_file():
         return bundled
     return logo_upload_dir() / logo.filename
+
+
+def _is_stored_upload(logo: Logo) -> bool:
+    return not logo.is_preset or bool(re.match(
+        r"^(?:replacement-[0-9a-f]{32}|restore-[0-9]+-[0-9a-f]{64})[.]", logo.filename,
+    ))
 
 
 def _clean_name(value: str) -> str:
@@ -118,10 +128,12 @@ async def sync_preset_logos(session: AsyncSession) -> dict:
         valid_filenames.add(path.name)
 
     existing_logos = (await session.execute(select(Logo))).scalars().all()
+    row = await session.get(Setting, PRESET_REPLACEMENTS)
+    existing_ids = {logo.id for logo in existing_logos}
+    suppressed = {name for name, logo_id in (row.value or {}).items() if logo_id in existing_ids} if row else set()
     removed_ids = set()
     for logo in existing_logos:
-        restored = logo.filename.startswith("restore-") and (logo_upload_dir() / logo.filename).is_file()
-        if logo.is_preset and logo.filename not in valid_filenames and not restored:
+        if not _is_stored_upload(logo) and logo.filename not in valid_filenames:
             channels = (
                 await session.execute(
                     select(LiveChannel).where(LiveChannel.logo_id == logo.id)
@@ -145,7 +157,7 @@ async def sync_preset_logos(session: AsyncSession) -> dict:
     added = 0
     for path, mime, size_bytes in valid_files:
         filename = path.name
-        if filename in existing_filenames:
+        if filename in existing_filenames or filename in suppressed:
             skipped += 1
             continue
         name = path.stem.strip()
@@ -191,15 +203,7 @@ async def ensure_preset_logos(session: AsyncSession) -> dict | None:
     return result
 
 
-async def create_custom_logo(
-    session: AsyncSession,
-    name: str,
-    upload: UploadFile,
-) -> Logo:
-    clean = _clean_name(name)
-    if await _name_exists(session, clean):
-        raise ValueError(f"台标名称「{clean}」已存在")
-
+async def _read_uploaded_image(upload: UploadFile) -> tuple[bytes, str, str]:
     data = await upload.read(MAX_LOGO_BYTES + 1)
     if not data:
         raise ValueError("请选择台标图片文件")
@@ -209,6 +213,19 @@ async def create_custom_logo(
     if detected is None:
         raise ValueError("仅支持 PNG、JPEG、WebP 或 GIF 图片")
     mime, extension = detected
+    return data, mime, extension
+
+
+async def create_custom_logo(
+    session: AsyncSession,
+    name: str,
+    upload: UploadFile,
+) -> Logo:
+    clean = _clean_name(name)
+    if await _name_exists(session, clean):
+        raise ValueError(f"台标名称「{clean}」已存在")
+
+    data, mime, extension = await _read_uploaded_image(upload)
 
     filename = f"{uuid.uuid4().hex}{extension}"
     path = logo_upload_dir() / filename
@@ -246,15 +263,60 @@ async def rename_logo(session: AsyncSession, logo: Logo, name: str) -> Logo:
     return logo
 
 
+async def replace_logo_image(session: AsyncSession, logo: Logo, name: str, upload: UploadFile) -> Logo:
+    clean = _clean_name(name)
+    if clean != logo.name and await _name_exists(session, clean, exclude_id=logo.id):
+        raise ValueError(f"台标名称「{clean}」已存在")
+    data, mime, extension = await _read_uploaded_image(upload)
+    previous_upload = logo_file_path(logo) if _is_stored_upload(logo) else None
+    filename = f"replacement-{uuid.uuid4().hex}{extension}"
+    target = logo_upload_dir() / filename
+    try:
+        await asyncio.to_thread(target.write_bytes, data)
+        if logo.is_preset and previous_upload is None:
+            row = await session.get(Setting, PRESET_REPLACEMENTS, with_for_update=True)
+            replacements = dict(row.value or {}) if row else {}
+            replacements[logo.filename] = logo.id
+            if row:
+                row.value = replacements
+            else:
+                session.add(Setting(key=PRESET_REPLACEMENTS, value=replacements))
+        logo.name = clean
+        logo.lookup_key = logo_lookup_key(clean)
+        logo.filename = filename
+        logo.mime = mime
+        logo.size_bytes = len(data)
+        logo.updated_at = datetime.now(timezone.utc)
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    if previous_upload is not None:
+        try:
+            previous_upload.unlink(missing_ok=True)
+        except OSError:
+            pass
+    await session.refresh(logo)
+    return logo
+
+
 async def delete_logo(session: AsyncSession, logo: Logo) -> None:
-    from ..models import LiveChannel
+    from sqlalchemy import update
+    from ..models import Channel, LiveChannel
+    from .channel_library import logo_url
+
+    await session.execute(update(Channel).where(Channel.logo_url == logo_url(logo.id)).values(logo_url=None))
 
     channels = (
         await session.execute(select(LiveChannel).where(LiveChannel.logo_id == logo.id))
     ).scalars().all()
     for channel in channels:
         channel.logo_id = None
-    path = logo_upload_dir() / logo.filename if not logo.is_preset or logo.filename.startswith("restore-") else None
+    path = logo_file_path(logo) if _is_stored_upload(logo) else None
     await session.delete(logo)
     await session.commit()
     if path is not None:

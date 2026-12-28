@@ -16,6 +16,7 @@ from .database import Base, SessionLocal
 from .routers import (
     auth,
     catalog,
+    channel_library,
     epg,
     iptv,
     live,
@@ -27,6 +28,7 @@ from .routers import (
     tasks,
 )
 from .services.scheduler import Scheduler
+from .services.channel_library import bind_catalogue, refresh_live_channels, sync_channel_groups
 from .services.seed import setup_defaults, setup_initial_admin
 from .services.logo_service import ensure_preset_logos
 from .services.site_maintenance import MaintenanceMiddleware
@@ -59,6 +61,10 @@ async def lifespan(app: FastAPI):
         await setup_initial_admin(session)
         if settings.enable_preset_logos:
             await ensure_preset_logos(session)
+        await bind_catalogue(session)
+        await sync_channel_groups(session)
+        await refresh_live_channels(session)
+        await session.commit()
     await task_manager.reset_stale_tasks()
     await task_manager.start()
     scheduler = Scheduler(task_manager)
@@ -87,6 +93,7 @@ app.include_router(auth.router)
 app.include_router(sources.router)
 app.include_router(tasks.router)
 app.include_router(catalog.router)
+app.include_router(channel_library.router)
 app.include_router(settings_router.router)
 app.include_router(system.router)
 app.include_router(epg.router)
