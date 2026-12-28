@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from ..collectors.base import (
     CollectContext,
@@ -132,7 +132,7 @@ class CollectionService:
         iptv_revision = (source_snapshot.config or {}).get("revision") if source_snapshot.provider == "gdct_iptv" else None
 
         async def current_source(session):
-            row = await session.get(Source, source_id, with_for_update=bool(iptv_revision))
+            row = await session.get(Source, source_id, with_for_update=True)
             if iptv_revision and (row is None or row.config.get("revision") != iptv_revision):
                 raise ValueError("采集期间 IPTV 配置已变更")
             return row
@@ -189,6 +189,8 @@ class CollectionService:
         # a log writer can never deadlock against an open SQLite/PostgreSQL write
         # transaction.
         async with SessionLocal() as session:
+            if session.get_bind().dialect.name == "sqlite":
+                await session.execute(text("BEGIN IMMEDIATE"))
             source_row = await current_source(session)
             if source_row is None:
                 raise ValueError("节目源已被删除")
@@ -231,33 +233,30 @@ class CollectionService:
             "info",
         )
 
-        batch: dict[tuple[int, datetime], RawProgram] = {}
-        batch_duplicates = 0
-        for raw in valid:
-            channel_id = mappings[raw.source_channel_id]
-            key = (channel_id, raw.start_time.astimezone(timezone.utc))
-            existing_raw = batch.get(key)
-            if existing_raw is not None:
-                batch_duplicates += 1
-                if (len(raw.title), raw.end_time) > (
-                    len(existing_raw.title),
-                    existing_raw.end_time,
-                ):
-                    batch[key] = raw
-                continue
-            batch[key] = raw
-
-        await logger.log(
-            "dedup",
-            f"去重阶段 · 批内重复 {batch_duplicates} 条 · 待入库 {len(batch)} 条",
-            "info",
-        )
-
         # Phase 2: write canonical programmes and update source health.
         async with SessionLocal() as session:
+            if session.get_bind().dialect.name == "sqlite":
+                await session.execute(text("BEGIN IMMEDIATE"))
             source_row = await current_source(session)
             if source_row is None:
                 raise ValueError("节目源已被删除")
+
+            # A user may merge channels after the mapping transaction commits.
+            mappings = dict((await session.execute(
+                select(ChannelSource.source_channel_id, ChannelSource.channel_id)
+                .where(ChannelSource.source_id == source_id, ChannelSource.source_channel_id.in_(unique_channels.keys()))
+            )).all())
+            batch: dict[tuple[int, datetime], RawProgram] = {}
+            batch_duplicates = 0
+            for raw in valid:
+                key = (mappings[raw.source_channel_id], raw.start_time.astimezone(timezone.utc))
+                existing_raw = batch.get(key)
+                if existing_raw is not None:
+                    batch_duplicates += 1
+                    if (len(raw.title), raw.end_time) <= (len(existing_raw.title), existing_raw.end_time):
+                        continue
+                batch[key] = raw
+
             channel_ids = {channel_id for channel_id, _ in batch}
             starts = [start for _, start in batch]
             existing_rows = (
@@ -317,6 +316,11 @@ class CollectionService:
             source_row.last_error = f"{result.errors} 次请求异常" if result.errors else None
             await session.commit()
 
+        await logger.log(
+            "dedup",
+            f"去重阶段 · 批内重复 {batch_duplicates} 条 · 入库候选 {len(batch)} 条",
+            "info",
+        )
         await logger.log(
             "write",
             f"写入数据库 · 新增 {inserted} 条 · 更新 {updated} 条 · 被已有高优先级数据去重 {skipped} 条",

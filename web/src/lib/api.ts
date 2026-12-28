@@ -34,12 +34,21 @@ export class LiveChannelNameConflict extends Error {
   }
 }
 
+export class CatalogChannelNameConflict extends Error {
+  constructor(message: string, readonly target: Pick<CatalogChannel, 'id' | 'name' | 'group_name'>) {
+    super(message)
+  }
+}
+
 async function checked(response: Response): Promise<Response> {
   if (response.ok) return response
   const detail = (await response.json().catch(() => null))?.detail
   const fallback = `请求失败 (${response.status})`
   if (response.status === 409 && detail?.code === 'live_channel_name_conflict' && detail.target) {
     throw new LiveChannelNameConflict(detail.message || fallback, detail.target)
+  }
+  if (response.status === 409 && detail?.code === 'catalog_channel_name_conflict' && typeof detail.target?.id === 'number') {
+    throw new CatalogChannelNameConflict(detail.message || fallback, detail.target)
   }
   throw new Error(typeof detail === 'string' ? detail : fallback)
 }
@@ -197,7 +206,7 @@ export const api = {
   channelLibraryGroups: () => request<{ items: CatalogGroup[] }>('/api/channel-library/groups'),
   createCatalogChannel: (payload: { name: string; group_id: number | null; logo_id?: number | null }) =>
     request<{ id: number }>('/api/channel-library', json('POST', payload)),
-  updateCatalogChannel: (id: number, payload: { name: string; group_id: number | null; logo_id?: number | null }) =>
+  updateCatalogChannel: (id: number, payload: { name: string; group_id: number | null; logo_id?: number | null; merge_target_id?: number }) =>
     request<{ id: number }>('/api/channel-library/' + id, json('PATCH', payload)),
   deleteCatalogChannel: (id: number) => request<{ ok: boolean }>('/api/channel-library/' + id, { method: 'DELETE' }),
   deleteCatalogGroup: (id: number) => request<{ ok: boolean }>('/api/channel-library/groups/' + id, { method: 'DELETE' }),

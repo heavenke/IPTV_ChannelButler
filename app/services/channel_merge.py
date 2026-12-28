@@ -196,6 +196,11 @@ async def _merge_programs_orm(session, canonical_id: int, duplicate_id: int) -> 
     return moved, updated, deleted
 
 
+async def merge_channel_programs(session, canonical_id: int, duplicate_id: int) -> tuple[int, int, int]:
+    merge = _merge_programs_postgres if session.get_bind().dialect.name == "postgresql" else _merge_programs_orm
+    return await merge(session, canonical_id, duplicate_id)
+
+
 async def merge_channel_duplicates(dry_run: bool = False) -> dict:
     async with SessionLocal() as planning_session:
         plan = await plan_merge(planning_session)

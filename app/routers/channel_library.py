@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import String, cast, delete, func, literal, or_, select, update
+from sqlalchemy import String, cast, delete, func, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..channel_names import channel_identity
 from ..database import get_session
 from ..deps import require_user
 from ..models import Channel, ChannelGroupMembership, IptvChannelBinding, LiveChannel, LiveChannelBinding, LiveGroup, Logo, Source
-from ..services.channel_library import catalog_index, get_or_create_master, local_logo_id, move_master, rename_master, set_master_logo
+from ..services.channel_library import catalog_index, get_or_create_master, local_logo_id, merge_masters, move_master, rename_master, set_master_logo
 from ..services.live_status import recompute_live_status
 
 router = APIRouter(prefix="/api/channel-library", tags=["频道库"], dependencies=[Depends(require_user)])
@@ -19,6 +19,10 @@ class ChannelFields(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     group_id: int | None = Field(default=None, gt=0)
     logo_id: int | None = Field(default=None, gt=0)
+
+
+class ChannelUpdate(ChannelFields):
+    merge_target_id: int | None = Field(default=None, gt=0)
 
 
 async def _lookups(session: AsyncSession, payload: ChannelFields) -> tuple[LiveGroup | None, Logo | None]:
@@ -102,10 +106,24 @@ async def create_master(payload: ChannelFields, session: AsyncSession = Depends(
 
 
 @router.patch("/{channel_id}")
-async def update_master(channel_id: int, payload: ChannelFields, session: AsyncSession = Depends(get_session)) -> dict:
-    # Coordinate changes to a channel name with IPTV catalogue refresh.
-    await session.scalar(select(Source.id).where(Source.kind == "iptv").with_for_update())
-    channel = await session.get(Channel, channel_id, with_for_update=True)
+async def update_master(channel_id: int, payload: ChannelUpdate, session: AsyncSession = Depends(get_session)) -> dict:
+    merge_target_id = payload.merge_target_id
+    if merge_target_id is not None:
+        if merge_target_id == channel_id or not payload.name:
+            raise HTTPException(422, "请选择另一个频道作为合并目标")
+        if session.get_bind().dialect.name == "sqlite":
+            await session.execute(text("BEGIN IMMEDIATE"))
+        # Programme collectors lock their source before resolving or writing channel mappings.
+        await session.execute(select(Source.id).order_by(Source.id).with_for_update())
+        locked = {row.id: row for row in (await session.scalars(
+            select(Channel).where(Channel.id.in_((channel_id, merge_target_id))).order_by(Channel.id).with_for_update()
+        )).all()}
+        channel = locked.get(channel_id)
+        if merge_target_id not in locked:
+            raise HTTPException(409, "合并目标已不存在，请重新保存")
+    else:
+        await session.execute(select(Source.id).where(Source.kind == "iptv").with_for_update())
+        channel = await session.get(Channel, channel_id, with_for_update=True)
     if channel is None:
         raise HTTPException(404, "频道不存在")
     group, logo = await _lookups(session, payload)
@@ -113,11 +131,41 @@ async def update_master(channel_id: int, payload: ChannelFields, session: AsyncS
         name = (payload.name or "").strip()
         if not name:
             raise HTTPException(422, "请输入频道名称")
-        current_group = group.name if group else channel.group_name
-        if channel_identity(name, current_group).key != channel_identity(channel.name, channel.group_name).key:
-            collision = (await catalog_index(session)).match(name, current_group, allow_base_fallback=False)
-            if collision is not None and collision.id != channel.id:
-                raise HTTPException(409, "频道库中已有此频道名称")
+        group_name = (group.name if group else None) if "group_id" in payload.model_fields_set else channel.group_name
+        group_changed_identity = channel_identity(name, group_name).key != channel_identity(channel.name, channel.group_name).key
+        collision = None
+        if name != channel.name or group_changed_identity:
+            index = await catalog_index(session)
+            exact = [row for row in index.channels if row.id != channel.id and row.name.casefold() == name.casefold()]
+            if len(exact) > 1:
+                membership = await session.get(ChannelGroupMembership, channel.id)
+                group_id = payload.group_id if "group_id" in payload.model_fields_set else (membership.group_id if membership else None)
+                ids = select(ChannelGroupMembership.channel_id).where(ChannelGroupMembership.group_id == group_id)
+                selected = set((await session.scalars(ids)).all())
+                exact = [row for row in exact if row.id in selected]
+                if len(exact) != 1:
+                    raise HTTPException(409, "多个分组有同名频道，请在所属分组选择合并目标所在分组")
+            if exact:
+                collision = exact[0]
+            elif group_changed_identity:
+                match = index.match(name, group_name, allow_base_fallback=False)
+                if match is not None and match.id != channel.id:
+                    collision = match
+        if collision is not None:
+            if merge_target_id != collision.id:
+                membership = await session.get(ChannelGroupMembership, collision.id)
+                target_group = await session.get(LiveGroup, membership.group_id) if membership and membership.group_id else None
+                raise HTTPException(409, {
+                    "code": "catalog_channel_name_conflict",
+                    "message": "频道库中已有此频道名称",
+                    "target": {"id": collision.id, "name": collision.name, "group_name": target_group.name if target_group else None},
+                })
+            await merge_masters(session, channel, collision)
+            await recompute_live_status(session)
+            await session.commit()
+            return {"id": collision.id, "merged": True}
+        if merge_target_id is not None:
+            raise HTTPException(409, "合并目标已变更，请重新保存")
         await rename_master(session, channel, name)
     if "group_id" in payload.model_fields_set:
         await move_master(session, channel, group)

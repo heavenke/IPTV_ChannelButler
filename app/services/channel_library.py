@@ -5,17 +5,18 @@ import re
 from collections import defaultdict
 from urllib.parse import urljoin
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..channel_names import channel_identity
 from ..models import (
-    Channel, ChannelAlias, ChannelGroupMembership, ChannelSource, IptvChannelBinding, IptvLiveGroup, IptvLiveLine,
+    Channel, ChannelAlias, ChannelGroupMembership, ChannelSource, IptvChannelBinding, IptvLiveGroup, IptvLiveLine, IptvLiveMerge,
     LiveChannel, LiveChannelBinding, LiveGroup, LiveSource, Logo, Setting, Source,
 )
 from .channel_index import ChannelMatchIndex
+from .channel_merge import merge_channel_programs
 
 
 def logo_url(logo_id: int) -> str:
@@ -184,6 +185,47 @@ async def rename_master(session: AsyncSession, master: Channel, name: str) -> No
     for item in live:
         item.name = name
     await remember_channel_names(session, [item.id for item in live], name)
+
+
+async def merge_masters(session: AsyncSession, original: Channel, target: Channel) -> None:
+    """Move business references while retaining the destination's catalogue identity."""
+    if await session.get(ChannelGroupMembership, target.id) is None:
+        await sync_channel_groups(session)
+    membership = await session.get(ChannelGroupMembership, target.id)
+    moved_live_ids = select(LiveChannelBinding.live_channel_id).where(LiveChannelBinding.channel_id == original.id)
+    managed_lines = (await session.execute(
+        select(IptvLiveLine.key, LiveSource.channel_id).join(IptvLiveLine.source)
+        .where(LiveSource.channel_id.in_(moved_live_ids))
+    )).all()
+    await merge_channel_programs(session, target.id, original.id)
+    for link in (ChannelSource, IptvChannelBinding, LiveChannelBinding, ChannelAlias):
+        await session.execute(update(link).where(link.channel_id == original.id).values(channel_id=target.id))
+    await session.execute(
+        update(IptvLiveLine).where(IptvLiveLine.epg_xmltv_id == original.xmltv_id).values(epg_xmltv_id=target.xmltv_id)
+    )
+    old_key = channel_identity(original.name, original.group_name).key
+    await session.execute(_insert(session, ChannelAlias).values(key=old_key, channel_id=target.id)
+                          .on_conflict_do_nothing(index_elements=[ChannelAlias.key]))
+
+    target.is_shared = target.is_shared or original.is_shared
+    target.logo_url = target.logo_url or original.logo_url
+    linked = (await session.scalars(
+        select(LiveChannel).join(LiveChannelBinding).where(LiveChannelBinding.channel_id == target.id)
+    )).all()
+    for channel in linked:
+        channel.name = target.name
+        channel.group_id = membership.group_id if membership else None
+        channel.logo_id = local_logo_id(target.logo_url)
+
+    # A configured line keeps its destination even if it disappears from a later snapshot.
+    if managed_lines:
+        placement = _insert(session, IptvLiveMerge)
+        await session.execute(placement.on_conflict_do_update(
+            index_elements=[IptvLiveMerge.line_key], set_={"channel_id": placement.excluded.channel_id},
+        ), [
+            {"line_key": line_key, "channel_id": live_id} for line_key, live_id in managed_lines
+        ])
+    await session.execute(delete(Channel).where(Channel.id == original.id))
 
 
 async def set_master_logo(session: AsyncSession, master: Channel, logo: Logo | None) -> None:

@@ -4,7 +4,7 @@ import { useDeferredValue, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { LogoPicker } from '../components/LogoPicker'
 import { ConfirmDialog, EmptyState, Modal, PageHeader, Panel, Skeleton, Spinner } from '../components/ui'
-import { api } from '../lib/api'
+import { api, CatalogChannelNameConflict } from '../lib/api'
 import type { CatalogChannel, CatalogGroup } from '../lib/types'
 
 const PAGE_SIZE = 24
@@ -35,7 +35,7 @@ export function ChannelLibraryPage() {
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   function refresh() {
-    for (const key of ['channel-library', 'channel-library-groups', 'live-channels', 'live-groups', 'channels', 'dashboard']) {
+    for (const key of ['channel-library', 'channel-library-groups', 'live-channels', 'live-groups', 'channels', 'programs', 'dashboard']) {
       void client.invalidateQueries({ queryKey: [key] })
     }
   }
@@ -103,7 +103,7 @@ export function ChannelLibraryPage() {
         </div>}
       </Panel>
       {editor !== undefined && <ChannelForm channel={editor} groups={groups.data?.items ?? []} onClose={() => setEditor(undefined)}
-        onSaved={() => { refresh(); setEditor(undefined) }} />}
+        onSaved={() => { refresh(); setPage(1); setEditor(undefined) }} />}
       {groupManager && <GroupForm groups={groups.data?.items ?? []} onClose={() => setGroupManager(false)}
         onChange={() => { refresh(); setGroup(''); setPage(1) }} />}
       <ConfirmDialog open={Boolean(remove)} title="删除频道" description={'确认删除「' + (remove?.name ?? '') + '」？'}
@@ -122,14 +122,31 @@ function ChannelForm({ channel, groups, onClose, onSaved }: {
   const [name, setName] = useState(channel?.name ?? '')
   const [groupId, setGroupId] = useState(channel?.group_id ?? null)
   const [logo, setLogo] = useState(channel?.logo_id ?? null)
+  const [mergeTarget, setMergeTarget] = useState<CatalogChannelNameConflict['target'] | null>(null)
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: (targetId?: number) => {
       const payload = { name: name.trim(), group_id: groupId, ...(channel && logo === channel.logo_id ? {} : { logo_id: logo }) }
-      return channel ? api.updateCatalogChannel(channel.id, payload) : api.createCatalogChannel(payload)
+      return channel
+        ? api.updateCatalogChannel(channel.id, { ...payload, merge_target_id: targetId })
+        : api.createCatalogChannel(payload)
     },
-    onSuccess: () => { toast.success('频道已保存'); onSaved() },
-    onError: (error: Error) => toast.error(error.message),
+    onSuccess: (_result, targetId) => {
+      toast.success(targetId === undefined ? '频道已保存' : '频道已合并')
+      onSaved()
+    },
+    onError: (error: Error) => {
+      if (error instanceof CatalogChannelNameConflict) setMergeTarget(error.target)
+      else { setMergeTarget(null); toast.error(error.message) }
+    },
   })
+  if (mergeTarget) {
+    return (
+      <ConfirmDialog open title="合并频道" tone="primary" confirmLabel="确认合并" loading={save.isPending}
+        description={`将「${channel?.name}」合并到「${mergeTarget.name}」（${mergeTarget.group_name ?? '未分组'}）。合并后使用目标频道的名称和分组，原频道的线路和节目单归入目标频道。`}
+        onCancel={() => { if (!save.isPending) setMergeTarget(null) }}
+        onConfirm={() => save.mutate(mergeTarget.id)} />
+    )
+  }
   return (
     <Modal open onClose={onClose} title={channel ? '编辑频道' : '新建频道'} width="max-w-lg">
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (name.trim()) save.mutate() }}>
