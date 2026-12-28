@@ -22,7 +22,7 @@ from ..channel_names import channel_identity
 from ..collectors import gdct_iptv
 from ..config import data_dir
 from ..database import SessionLocal
-from ..models import Channel, ChannelSource, IptvChannelBinding, IptvLiveChannel, IptvLiveGroup, IptvLiveLine, IptvLiveMerge, LiveChannel, LiveGroup, LiveSource, Program, Setting, Source
+from ..models import Channel, ChannelGroupMembership, ChannelSource, IptvChannelBinding, IptvLiveChannel, IptvLiveGroup, IptvLiveLine, IptvLiveMerge, LiveChannel, LiveGroup, LiveSource, Program, Setting, Source
 from .live_status import recompute_live_status
 
 
@@ -247,6 +247,7 @@ async def remove_legacy_supplements(session) -> None:
         ))
         await session.execute(delete(LiveGroup).where(
             LiveGroup.id.in_(select(IptvLiveGroup.group_id)), ~LiveGroup.channels.any(),
+            LiveGroup.id.not_in(select(ChannelGroupMembership.group_id).where(ChannelGroupMembership.group_id.is_not(None))),
         ))
         await recompute_live_status(session)
     names = await session.get(Setting, NAMES_KEY)
@@ -462,7 +463,10 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
         LiveChannel.id.in_(own_channels), ~LiveChannel.sources.any(),
         LiveChannel.id.not_in(select(IptvLiveMerge.channel_id)),
     ))
-    await session.execute(delete(LiveGroup).where(LiveGroup.id.in_(own_groups), ~LiveGroup.channels.any()))
+    await session.execute(delete(LiveGroup).where(
+        LiveGroup.id.in_(own_groups), ~LiveGroup.channels.any(),
+        LiveGroup.id.not_in(select(ChannelGroupMembership.group_id).where(ChannelGroupMembership.group_id.is_not(None))),
+    ))
     await set_value(session, LAYOUT_KEY, layout)
     if saved_names_setting and saved_names != saved_names_setting.value:
         await set_value(session, NAMES_KEY, saved_names)

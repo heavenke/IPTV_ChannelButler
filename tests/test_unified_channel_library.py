@@ -11,7 +11,7 @@ from starlette.requests import Request
 
 from app.collectors.base import CollectorResult, RawProgram
 from app.database import Base
-from app.models import Channel, ChannelGroupMembership, ChannelSource, IptvChannelBinding, IptvLiveLine, LiveChannel, LiveChannelBinding, LiveGroup, LiveSource, Logo, Program, Source
+from app.models import Channel, ChannelGroupMembership, ChannelSource, IptvChannelBinding, IptvLiveGroup, IptvLiveLine, LiveChannel, LiveChannelBinding, LiveGroup, LiveSource, Logo, Program, Source
 from app.routers.channel_library import ChannelUpdate, list_library, update_master
 from app.routers.epg import _build_xml
 from app.routers.live import create_source
@@ -99,26 +99,79 @@ class UnifiedChannelLibraryTests(IsolatedAsyncioTestCase):
             next_m3u = await build_m3u(session, base_url="http://fixture.test")
             self.assertIn('tvg-id="guide-only" tvg-name="节目频道"', next_m3u)
 
-    async def test_rename_offers_cross_group_merge_and_preserves_iptv_and_epg(self):
+    async def test_rename_keeps_original_group_when_another_group_has_the_same_name(self):
+        line = {"key": "rtsp:514", "epg_id": "514", "kind": "rtsp", "name": "湖南金鹰纪实",
+                "address": "rtsp://fixture.test/live"}
+        options = IptvOptions(rtsp_enabled=True, rtsp_merge=False, rtsp_group="电信单播")
+        async with self.sessions() as session:
+            original_group = LiveGroup(name="电信单播")
+            other_group = LiveGroup(name="湖南频道")
+            operator = Source(key="private_gdct_iptv", kind="iptv", name="IPTV", provider="gdct_iptv")
+            guide = Source(key="guide", name="节目源", provider="xmltv")
+            original = Channel(key="operator", xmltv_id="operator-514", name=line["name"], group_name=original_group.name)
+            other = Channel(key="official", xmltv_id="golden", name="金鹰纪实", group_name=other_group.name, is_shared=True)
+            session.add_all([original_group, other_group, operator, guide, original, other])
+            await session.flush()
+            start = datetime.now(timezone.utc)
+            session.add_all([
+                ChannelGroupMembership(channel_id=original.id, group_id=original_group.id),
+                ChannelGroupMembership(channel_id=other.id, group_id=other_group.id),
+                IptvChannelBinding(provider_id="514", channel_id=original.id),
+                IptvLiveGroup(group_id=original_group.id),
+                Program(channel_id=original.id, source_id=guide.id, priority=20, title="原有节目",
+                        start_time=start, end_time=start + timedelta(hours=1)),
+            ])
+            await sync_live(session, options, "", [line], operator.id)
+            await session.commit()
+            original_id, other_id, group_id, other_group_id = original.id, other.id, original_group.id, other_group.id
+            operator_id = operator.id
+
+        async with self.sessions() as session:
+            saved = await update_master(original_id, ChannelUpdate(name="金鹰纪实", group_id=group_id), session)
+            self.assertEqual(saved, {"id": original_id})
+        async with self.sessions() as session:
+            with self.assertRaises(HTTPException) as stale:
+                await update_master(original_id, ChannelUpdate(name="金鹰纪实", merge_target_id=other_id), session)
+            self.assertEqual(stale.exception.status_code, 409)
+        async with self.sessions() as session:
+            with self.assertRaises(HTTPException) as move:
+                await update_master(original_id, ChannelUpdate(group_id=other_group_id), session)
+            self.assertEqual(move.exception.status_code, 409)
+            self.assertIsInstance(move.exception.detail, str)
+        async with self.sessions() as session:
+            await sync_live(session, IptvOptions(), "", [line], operator_id)
+            await sync_live(session, options, "", [line], operator_id)
+            listed = await list_library(q="金鹰纪实", limit=10, offset=0, session=session)
+            self.assertEqual({(row["id"], row["name"], row["group_name"]) for row in listed["items"]}, {
+                (original_id, "金鹰纪实", "电信单播"), (other_id, "金鹰纪实", "湖南频道"),
+            })
+            channel_id = await session.scalar(select(LiveSource.channel_id).join(IptvLiveLine))
+            live = await session.get(LiveChannel, channel_id)
+            self.assertEqual((live.name, live.group_id), ("金鹰纪实", group_id))
+            self.assertEqual((await session.get(LiveChannelBinding, live.id)).channel_id, original_id)
+            self.assertEqual((await session.get(IptvChannelBinding, "514")).channel_id, original_id)
+            self.assertEqual(await session.scalar(select(Program.channel_id).where(Program.title == "原有节目")), original_id)
+
+    async def test_rename_offers_same_group_merge_and_preserves_iptv_and_epg(self):
         start = datetime.now(timezone.utc).replace(microsecond=0)
         hour = timedelta(hours=1)
         line = {"key": "rtsp:514", "epg_id": "514", "kind": "rtsp", "name": "湖南金鹰纪实",
                 "address": "rtsp://fixture.test/live", "catchup": "rtsp://fixture.test/replay"}
         options = IptvOptions(rtsp_enabled=True, rtsp_merge=False, rtsp_group="电信单播")
         async with self.sessions() as session:
-            old_group, new_group = LiveGroup(name="电信单播"), LiveGroup(name="湖南频道")
+            old_group = LiveGroup(name="电信单播")
             logo = Logo(name="金鹰纪实", filename="golden.png")
             operator = Source(key="private_gdct_iptv", kind="iptv", name="IPTV", provider="gdct_iptv")
             official = Source(key="official_fixture", name="湖南电视台", provider="xmltv")
             original = Channel(key="operator", xmltv_id="iptv-514", name="湖南金鹰纪实", group_name=old_group.name)
-            target = Channel(key="official", xmltv_id="golden", name="金鹰纪实", group_name=new_group.name)
+            target = Channel(key="official", xmltv_id="golden", name="金鹰纪实", group_name=old_group.name)
             other = Channel(key="other", xmltv_id="cartoon", name="金鹰卡通")
-            session.add_all([old_group, new_group, logo, operator, official, original, target, other])
+            session.add_all([old_group, logo, operator, official, original, target, other])
             await session.flush()
             target.logo_url = f"/api/logo/id/{logo.id}"
             session.add_all([
                 ChannelGroupMembership(channel_id=original.id, group_id=old_group.id),
-                ChannelGroupMembership(channel_id=target.id, group_id=new_group.id),
+                ChannelGroupMembership(channel_id=target.id, group_id=old_group.id),
                 IptvChannelBinding(provider_id="514", channel_id=original.id),
                 ChannelSource(channel_id=original.id, source_id=operator.id, source_channel_id="514", source_channel_name=line["name"]),
                 ChannelSource(channel_id=target.id, source_id=official.id, source_channel_id="golden", source_channel_name=target.name),
@@ -130,13 +183,13 @@ class UnifiedChannelLibraryTests(IsolatedAsyncioTestCase):
             await sync_live(session, options, "", [line], operator.id)
             await session.commit()
             original_id, target_id, other_id, old_group_id = original.id, target.id, other.id, old_group.id
-            new_group_id, operator_id, logo_id = new_group.id, operator.id, logo.id
+            operator_id, logo_id = operator.id, logo.id
 
         async with self.sessions() as session:
             with self.assertRaises(HTTPException) as conflict:
                 await update_master(original_id, ChannelUpdate(name="金鹰纪实", group_id=old_group_id), session)
             self.assertEqual(conflict.exception.status_code, 409)
-            self.assertEqual(conflict.exception.detail["target"], {"id": target_id, "name": "金鹰纪实", "group_name": "湖南频道"})
+            self.assertEqual(conflict.exception.detail["target"], {"id": target_id, "name": "金鹰纪实", "group_name": "电信单播"})
         async with self.sessions() as session:
             with self.assertRaises(HTTPException) as unrelated:
                 await update_master(original_id, ChannelUpdate(name="金鹰纪实", merge_target_id=other_id), session)
@@ -159,7 +212,7 @@ class UnifiedChannelLibraryTests(IsolatedAsyncioTestCase):
             self.assertIsNone(await session.get(Channel, original_id))
             self.assertIsNotNone(await session.get(Channel, other_id))
             self.assertEqual((await session.get(IptvChannelBinding, "514")).channel_id, target_id)
-            self.assertEqual((await session.get(ChannelGroupMembership, target_id)).group_id, new_group_id)
+            self.assertEqual((await session.get(ChannelGroupMembership, target_id)).group_id, old_group_id)
             self.assertEqual((await session.get(Channel, target_id)).logo_url, f"/api/logo/id/{logo_id}")
             self.assertEqual((await session.get(IptvLiveLine, line["key"])).epg_xmltv_id, "golden")
             programmes = (await session.scalars(select(Program).where(Program.channel_id == target_id).order_by(Program.start_time))).all()
@@ -169,7 +222,7 @@ class UnifiedChannelLibraryTests(IsolatedAsyncioTestCase):
             await sync_live(session, options, "", [line], operator_id)
             source = await session.scalar(select(LiveSource).join(IptvLiveLine).where(IptvLiveLine.key == line["key"]))
             live = await session.get(LiveChannel, source.channel_id)
-            self.assertEqual((live.name, live.group_id, live.logo_id), ("金鹰纪实", new_group_id, logo_id))
+            self.assertEqual((live.name, live.group_id, live.logo_id), ("金鹰纪实", old_group_id, logo_id))
             self.assertEqual((await session.get(LiveChannelBinding, live.id)).channel_id, target_id)
             self.assertEqual(await session.scalar(select(func.count(Channel.id))), 2)
             source.is_alive = True

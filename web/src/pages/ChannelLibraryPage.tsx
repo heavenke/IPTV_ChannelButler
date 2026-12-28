@@ -142,7 +142,7 @@ function ChannelForm({ channel, groups, onClose, onSaved }: {
   if (mergeTarget) {
     return (
       <ConfirmDialog open title="合并频道" tone="primary" confirmLabel="确认合并" loading={save.isPending}
-        description={`将「${channel?.name}」合并到「${mergeTarget.name}」（${mergeTarget.group_name ?? '未分组'}）。合并后使用目标频道的名称和分组，原频道的线路和节目单归入目标频道。`}
+        description={`「${mergeTarget.group_name ?? '未分组'}」已有「${mergeTarget.name}」。合并后保留原分组，并将「${channel?.name}」的线路和节目单归入「${mergeTarget.name}」。`}
         onCancel={() => { if (!save.isPending) setMergeTarget(null) }}
         onConfirm={() => save.mutate(mergeTarget.id)} />
     )

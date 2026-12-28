@@ -127,47 +127,51 @@ async def update_master(channel_id: int, payload: ChannelUpdate, session: AsyncS
     if channel is None:
         raise HTTPException(404, "频道不存在")
     group, logo = await _lookups(session, payload)
-    if "name" in payload.model_fields_set:
-        name = (payload.name or "").strip()
-        if not name:
-            raise HTTPException(422, "请输入频道名称")
-        group_name = (group.name if group else None) if "group_id" in payload.model_fields_set else channel.group_name
-        group_changed_identity = channel_identity(name, group_name).key != channel_identity(channel.name, channel.group_name).key
-        collision = None
-        if name != channel.name or group_changed_identity:
-            index = await catalog_index(session)
-            exact = [row for row in index.channels if row.id != channel.id and row.name.casefold() == name.casefold()]
-            if len(exact) > 1:
-                membership = await session.get(ChannelGroupMembership, channel.id)
-                group_id = payload.group_id if "group_id" in payload.model_fields_set else (membership.group_id if membership else None)
-                ids = select(ChannelGroupMembership.channel_id).where(ChannelGroupMembership.group_id == group_id)
-                selected = set((await session.scalars(ids)).all())
-                exact = [row for row in exact if row.id in selected]
-                if len(exact) != 1:
-                    raise HTTPException(409, "多个分组有同名频道，请在所属分组选择合并目标所在分组")
-            if exact:
-                collision = exact[0]
-            elif group_changed_identity:
-                match = index.match(name, group_name, allow_base_fallback=False)
-                if match is not None and match.id != channel.id:
-                    collision = match
-        if collision is not None:
-            if merge_target_id != collision.id:
-                membership = await session.get(ChannelGroupMembership, collision.id)
-                target_group = await session.get(LiveGroup, membership.group_id) if membership and membership.group_id else None
-                raise HTTPException(409, {
-                    "code": "catalog_channel_name_conflict",
-                    "message": "频道库中已有此频道名称",
-                    "target": {"id": collision.id, "name": collision.name, "group_name": target_group.name if target_group else None},
-                })
-            await merge_masters(session, channel, collision)
-            await recompute_live_status(session)
-            await session.commit()
-            return {"id": collision.id, "merged": True}
-        if merge_target_id is not None:
-            raise HTTPException(409, "合并目标已变更，请重新保存")
+    edits_name = "name" in payload.model_fields_set
+    edits_group = "group_id" in payload.model_fields_set
+    name = (payload.name or "").strip() if edits_name else channel.name
+    if not name:
+        raise HTTPException(422, "请输入频道名称")
+    membership = await session.get(ChannelGroupMembership, channel.id)
+    original_group_id = membership.group_id if membership else None
+    current_group_id = payload.group_id if edits_group else original_group_id
+    group_changed = current_group_id != original_group_id
+    collision = None
+    if name != channel.name or group_changed:
+        peers = (await session.scalars(
+            select(Channel).outerjoin(ChannelGroupMembership)
+            .where(Channel.id != channel.id, ChannelGroupMembership.group_id == current_group_id)
+            .order_by(Channel.is_shared.desc(), Channel.id)
+        )).all()
+        exact = [row for row in peers if row.name.casefold() == name.casefold()]
+        if len(exact) > 1:
+            raise HTTPException(409, "该分组有多个同名频道，请先区分这些频道的名称")
+        if exact:
+            collision = exact[0]
+        else:
+            group_name = (group.name if group else None) if edits_group else channel.group_name
+            new_identity = channel_identity(name, group_name).key
+            if group_changed or new_identity != channel_identity(channel.name, channel.group_name).key:
+                collision = next((row for row in peers if channel_identity(row.name, group_name).key == new_identity), None)
+    if collision is not None:
+        if group_changed:
+            raise HTTPException(409, "目标分组已有同名频道，请修改名称后再调整分组")
+        if merge_target_id != collision.id:
+            target_group = await session.get(LiveGroup, original_group_id) if original_group_id else None
+            raise HTTPException(409, {
+                "code": "catalog_channel_name_conflict",
+                "message": "当前分组已有此频道名称",
+                "target": {"id": collision.id, "name": collision.name, "group_name": target_group.name if target_group else None},
+            })
+        await merge_masters(session, channel, collision)
+        await recompute_live_status(session)
+        await session.commit()
+        return {"id": collision.id, "merged": True}
+    if merge_target_id is not None:
+        raise HTTPException(409, "合并目标与原频道已不在同一分组，请重新保存")
+    if edits_name:
         await rename_master(session, channel, name)
-    if "group_id" in payload.model_fields_set:
+    if group_changed:
         await move_master(session, channel, group)
     if "logo_id" in payload.model_fields_set:
         await set_master_logo(session, channel, logo)

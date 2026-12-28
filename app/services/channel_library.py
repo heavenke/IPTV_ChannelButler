@@ -109,20 +109,29 @@ async def bind_catalogue(
         if row.get("epg_id") and row.get("name") and "guide_name" not in row
         and not row["epg_id"].startswith("public-")
     }
-    existing = set((await session.scalars(select(IptvChannelBinding.provider_id))).all()) if names else set()
-    if not live and not (names.keys() - existing):
+    existing = dict((await session.execute(
+        select(IptvChannelBinding.provider_id, IptvChannelBinding.channel_id).where(IptvChannelBinding.provider_id.in_(names))
+    )).all()) if names else {}
+    missing = names.keys() - existing.keys()
+    if not live and not missing:
         return
 
     index = await catalog_index(session)
     if live:
+        operator_targets = {
+            row["key"]: existing[row["epg_id"]] for row in iptv_rows
+            if row.get("key") and row.get("epg_id") in existing and "guide_name" not in row
+        }
         preferred: dict[int, set[int]] = defaultdict(set)
-        for live_id, channel_id in (await session.execute(
-            select(LiveSource.channel_id, Channel.id)
+        for live_id, line_key, epg_channel_id in (await session.execute(
+            select(LiveSource.channel_id, IptvLiveLine.key, Channel.id)
             .join(IptvLiveLine, IptvLiveLine.live_source_id == LiveSource.id)
-            .join(Channel, Channel.xmltv_id == IptvLiveLine.epg_xmltv_id)
+            .outerjoin(Channel, Channel.xmltv_id == IptvLiveLine.epg_xmltv_id)
             .where(LiveSource.channel_id.in_([item.id for item, _ in live]))
         )).all():
-            preferred[live_id].add(channel_id)
+            channel_id = operator_targets.get(line_key, epg_channel_id)
+            if channel_id is not None:
+                preferred[live_id].add(channel_id)
         ids = {record.id: record for record in index.channels}
         for item, group_name in live:
             matches = preferred[item.id]
@@ -144,7 +153,6 @@ async def bind_catalogue(
             if local_logo_id(master.logo_url) is not None:
                 item.logo_id = local_logo_id(master.logo_url)
 
-    missing = names.keys() - existing
     if missing:
         by_epg = await _operator_epg(session)
         by_live = await _operator_live(session)
