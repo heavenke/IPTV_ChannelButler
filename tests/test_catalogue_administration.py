@@ -12,11 +12,12 @@ from starlette.datastructures import UploadFile
 
 from app.config import settings
 from app.database import Base
-from app.models import Channel, ChannelGroupMembership, LiveChannel, LiveGroup, Logo, Source
+from app.models import Channel, ChannelGroupMembership, IptvLiveLine, LiveChannel, LiveGroup, LiveSource, Logo, Setting, Source
 from app.routers.iptv import IptvScheduleWrite, save_configuration, update_iptv_schedule
 from app.routers.sources import OfficialSourcesSelection, add_official_catalogue, delete_source, list_sources, official_catalogue, update_source
 from app.schemas import SourcePatch
 from app.services import logo_service
+from app.services.iptv_collection import SNAPSHOT_KEY
 from app.services.seed import setup_defaults
 
 
@@ -99,6 +100,7 @@ class CatalogueAdministrationTests(IsolatedAsyncioTestCase):
         async with self.sessions() as session:
             initial = await save_configuration({**connection, "rtsp_forward": True}, session)
             self.assertEqual(initial["options"]["domain"], "https://fixture.test")
+            self.assertTrue(initial["options"]["address_transform"])
             current = await update_iptv_schedule(IptvScheduleWrite(schedule_enabled=True, interval_hours=11), session)
             self.assertTrue(current["options"]["schedule_enabled"])
             self.assertEqual(current["options"]["interval_hours"], 11)
@@ -113,9 +115,46 @@ class CatalogueAdministrationTests(IsolatedAsyncioTestCase):
             self.assertEqual(ipv6["options"]["domain"], "http://[2001:db8::1]")
             hostname = await save_configuration({**connection, "domain": "relay.example.test", "password": None}, session)
             self.assertEqual(hostname["options"]["domain"], "http://relay.example.test")
+            direct = await save_configuration({**connection, "address_transform": False, "password": None}, session)
+            self.assertFalse(direct["options"]["address_transform"])
+            self.assertEqual(direct["next_run_at"], current["next_run_at"])
             paused = await update_iptv_schedule(IptvScheduleWrite(schedule_enabled=False, interval_hours=11), session)
             self.assertIsNone(paused["next_run_at"])
 
+
+    async def test_address_conversion_switch_rewrites_both_streams_and_catchup(self):
+        connection = {"domain": "https://gateway.example.test", "port": 32123}
+        lines = [
+            {"key": "mc:op:71:0", "epg_id": "71", "kind": "multicast", "name": "演示频道",
+             "address": "192.0.2.25@239.7.7.7:5000", "protocol": "rtp"},
+            {"key": "rtsp:71", "epg_id": "71", "kind": "rtsp", "name": "演示频道",
+             "address": "rtsp://media.example.test/live", "catchup": "rtsp://media.example.test/replay"},
+        ]
+        async with self.sessions() as session:
+            await save_configuration({**connection, "multicast_enabled": True, "rtsp_enabled": True}, session)
+            session.add(Setting(key=SNAPSHOT_KEY, value={"lines": lines, "channels": 1}))
+            await session.commit()
+            forwarded = await save_configuration({**connection, "address_transform": True}, session)
+            self.assertTrue(forwarded["options"]["address_transform"])
+            sources = dict((await session.execute(
+                select(IptvLiveLine.key, LiveSource.url).join(IptvLiveLine.source)
+            )).all())
+            self.assertEqual(sources, {
+                "mc:op:71:0": "https://gateway.example.test:32123/udp/192.0.2.25@239.7.7.7:5000",
+                "rtsp:71": "https://gateway.example.test:32123/rtsp/media.example.test:554/live",
+            })
+            self.assertEqual((await session.get(IptvLiveLine, "rtsp:71")).catchup_url,
+                             "https://gateway.example.test:32123/rtsp/media.example.test:554/replay")
+            direct = await save_configuration({"address_transform": False, "domain": ""}, session)
+            self.assertFalse(direct["options"]["address_transform"])
+            self.assertTrue(direct["options"]["multicast_enabled"])
+            self.assertTrue(direct["options"]["rtsp_enabled"])
+            sources = dict((await session.execute(
+                select(IptvLiveLine.key, LiveSource.url).join(IptvLiveLine.source)
+            )).all())
+            self.assertEqual(sources, {"mc:op:71:0": "rtp://192.0.2.25@239.7.7.7:5000",
+                                       "rtsp:71": "rtsp://media.example.test/live"})
+            self.assertEqual((await session.get(IptvLiveLine, "rtsp:71")).catchup_url, "rtsp://media.example.test/replay")
 
     async def test_rename_custom_source_moves_only_its_derived_group_to_existing_name(self):
         async with self.sessions() as session:

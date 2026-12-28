@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
@@ -71,7 +71,7 @@ class IptvOptions(IptvChannelOptions):
     fcc: str = Field(default="", max_length=255)
     interval_hours: int = Field(default=6, ge=1, le=168, strict=True)
     schedule_enabled: bool = False
-    rtsp_forward: bool = False
+    address_transform: bool = Field(default=False, validation_alias=AliasChoices("address_transform", "rtsp_forward"))
 
     @field_validator("domain")
     @classmethod
@@ -110,8 +110,8 @@ class IptvOptions(IptvChannelOptions):
 
     @model_validator(mode="after")
     def valid_configuration(self) -> IptvOptions:
-        if (self.multicast_enabled or self.rtsp_forward) and not self.domain:
-            raise ValueError("启用组播分发或单播转发时须填写分发域名/IP")
+        if self.address_transform and not self.domain:
+            raise ValueError("启用地址转换时须填写分发域名/IP")
         return self
 
 
@@ -361,8 +361,9 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
         url = row["address"]
         catchup = row.get("catchup") or None
         if row["kind"] == "multicast":
-            url = distribution_url(options, url, token)
-        elif options.rtsp_forward:
+            protocol = "rtp" if row.get("protocol") == "rtp" else "udp"
+            url = distribution_url(options, url, token) if options.address_transform else f"{protocol}://{url}"
+        elif options.address_transform:
             url = rtsp_distribution_url(options, url, token)
             if catchup:
                 catchup = rtsp_distribution_url(options, catchup, token)

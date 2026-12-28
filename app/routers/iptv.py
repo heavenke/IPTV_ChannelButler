@@ -40,8 +40,9 @@ async def read_configuration(session: AsyncSession = Depends(get_session)) -> di
     task = await session.scalar(select(Task).where(Task.source_id == source.id).order_by(Task.id.desc()).limit(1)) if source else None
     snapshot = await session.get(Setting, SNAPSHOT_KEY)
     status = snapshot.value if snapshot else {}
+    options = IptvOptions.model_validate(config.get("options", {}))
     return {
-        "options": IptvOptions.model_validate(config.get("options", {})).model_dump(),
+        "options": {**options.model_dump(), "rtsp_forward": options.address_transform},
         "account": values.get("account", ""), "mac": values.get("mac", ""),
         "password_configured": bool(values.get("password")), "proxy_token_configured": bool(values.get("proxy_token")),
         "configured": configured(values), "credentials_unreadable": unreadable,
@@ -117,12 +118,15 @@ async def update_channel_options(payload: IptvChannelOptions, session: AsyncSess
 async def save_configuration(body: dict, session: AsyncSession = Depends(get_session)) -> dict:
     source = await _source(session, lock=True)
     old_config = source.config if source else {}
-    # Connection edits preserve channel, schedule and existing RTSP forwarding settings.
+    # Connection edits preserve channel and schedule settings, and accept the former switch's name.
     stored = old_config.get("options", {})
-    separate_fields = {*IptvChannelOptions.model_fields, "schedule_enabled", "interval_hours", "rtsp_forward"}
+    separate_fields = {*IptvChannelOptions.model_fields, "schedule_enabled", "interval_hours"}
     other_options = {name: stored[name] for name in separate_fields if name in stored}
     try:
-        payload = IptvSettingsWrite.model_validate({**other_options, **body})
+        address_transform = body.get("address_transform", body.get(
+            "rtsp_forward", stored.get("address_transform", stored.get("rtsp_forward", False)),
+        ))
+        payload = IptvSettingsWrite.model_validate({**other_options, **body, "address_transform": address_transform})
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors(include_input=False)[0]["msg"]) from None
     options = IptvOptions.model_validate(payload.model_dump())

@@ -70,7 +70,7 @@ def _validate_url(value: str) -> str:
     if len(url) > 4000:
         raise HTTPException(status_code=422, detail="直播源地址过长")
     if not is_live_url(url):
-        raise HTTPException(status_code=422, detail="请输入有效的 HTTP、HTTPS 或 RTSP 直播地址")
+        raise HTTPException(status_code=422, detail="请输入 HTTP、HTTPS、RTSP 或 UDP/RTP 组播地址")
     return url
 
 

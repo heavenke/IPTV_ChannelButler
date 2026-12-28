@@ -3,7 +3,7 @@ import { KeyRound, Play, RadioTower, Save } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { PageHeader, Panel, Spinner } from '../components/ui'
+import { PageHeader, Panel, Spinner, Toggle } from '../components/ui'
 import { api } from '../lib/api'
 import { IptvSyncPanel } from '../components/IptvSyncPanel'
 import { channelLibraryPath } from '../lib/channelLibraryRoutes'
@@ -34,9 +34,9 @@ export function IptvPage() {
 }
 
 function connectionForm(settings: IptvSettings): IptvSettingsWrite {
-  const { auth_method, domain, port, fcc } = settings.options
+  const { auth_method, domain, port, fcc, address_transform } = settings.options
   return {
-    auth_method, domain, port, fcc,
+    auth_method, domain, port, fcc, address_transform,
     account: settings.account, mac: settings.mac, password: null, proxy_token: null,
   }
 }
@@ -114,6 +114,15 @@ function IptvForm({ settings }: { settings: IptvSettings }) {
             <Field label="rtp2httpd 鉴权"><input className="field h-11" type="password" autoComplete="new-password" value={form.proxy_token ?? ''} placeholder={settings.proxy_token_configured && form.proxy_token === null ? '已保存，留空保留' : '可选'} onChange={(event) => update('proxy_token', event.target.value)} /></Field>
             {settings.proxy_token_configured && form.proxy_token === null && <button className="mt-1 text-xs text-white/65 underline" type="button" onClick={() => update('proxy_token', '')}>清除鉴权值</button>}
           </div>
+        </div>
+        <div className="mt-4 flex items-start justify-between gap-4 border-t border-white/10 pt-4">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-white/90">地址转换</div>
+            <p className="mt-1 text-xs leading-5 text-white/60">
+              启用后，组播与单播线路通过 rtp2httpd 转为 HTTP，使用上方的分发域名/IP 和端口。将网关端口映射到公网后，外网播放器可访问。关闭后，使用 IPTV 专网的原始组播和单播地址。
+            </p>
+          </div>
+          <Toggle title="地址转换" checked={form.address_transform} onChange={(checked) => update('address_transform', checked)} />
         </div>
       </Panel>
 

@@ -78,7 +78,7 @@ class IptvProtocolTests(unittest.IsolatedAsyncioTestCase):
                          'http://iptv.example.test:32051/udp/239.77.0.86:5146?fcc=192.0.2.20:8027&r2h-token=a%26b')
 
     async def test_rtsp_forward_reuses_distribution_preserving_signed_query(self):
-        self.assertFalse(IptvOptions().rtsp_forward)
+        self.assertFalse(IptvOptions().address_transform)
         with self.assertRaises(ValidationError):
             IptvOptions(rtsp_forward=True)
         options = IptvOptions(domain='https://iptv.example.test', port=12345, fcc='192.0.2.20:8027', rtsp_forward=True)
@@ -208,7 +208,7 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set((await session.scalars(select(LiveChannel.name))).all()), {'自定义卫视'})
             await mark_detected(session)
             content = await build_m3u(session, base_url='http://epg.example.test')
-            self.assertIn('自定义卫视\nhttp://iptv.example.test:32051/udp/239.77.0.87:5146', content)
+            self.assertIn('自定义卫视\nudp://239.77.0.87:5146', content)
             self.assertIn('自定义卫视\nrtsp://example.test/live?accountinfo=new', content)
             await sync_live(session, IptvOptions(), '', lines('239.77.0.87:5146', 'new'), 1)
             await session.commit()
@@ -263,7 +263,7 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('自定义名字\nhttp://iptv.example.test:32051/rtsp/example.test:554/live?accountinfo=new&r2h-token=relay', content)
             self.assertNotIn('fcc=', content)
             self.assertEqual((await session.scalar(select(IptvLiveLine))).live_source_id, source_id)
-            forwarding.rtsp_forward = False
+            forwarding.address_transform = False
             await sync_live(session, forwarding, 'relay', [line], 1)
             await session.commit()
             await mark_detected(session)

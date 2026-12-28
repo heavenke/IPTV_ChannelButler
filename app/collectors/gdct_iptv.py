@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import html
@@ -26,7 +26,7 @@ CHANNEL_LIST = "/EPG/jsp/getchannellistHWCTC.jsp"
 PORTAL_PATHS = frozenset(("/EPG/oauth/v2/authorize", "/EPG/oauth/v2/token", CHANNEL_LIST, PLAYBILL))
 CALL = re.compile(r'''Authentication\s*\.\s*CTCSetConfig\s*\(\s*(['"])(Channel|ChannelCount)\1\s*,\s*(['"])((?:\\.|(?!\3)[^\\])*)\3\s*\)''')
 FIELD = re.compile(r'(\w+)="((?:\\.|[^"\\])*)"')
-GROUP = re.compile(r'(?:igmp|rtp|udp)://((?:[\d.]+@)?[\d.]+:\d+)(?![\d.])', re.I)
+GROUP = re.compile(r'(igmp|rtp|udp)://((?:[\d.]+@)?[\d.]+:\d+)(?![\d.])', re.I)
 
 
 class _HidePortalCredentials(logging.Filter):
@@ -49,6 +49,7 @@ class IptvChannel:
     multicast: list[str]
     live: str = ""
     replay: str = ""
+    multicast_protocols: dict[str, str] = field(default_factory=dict)
 
 
 def business_account(value: str) -> str:
@@ -175,16 +176,28 @@ def parse_channels(body: str) -> list[IptvChannel]:
         if not channel_id or not name or len(channel_id) > 150:
             continue
         catalog = (fields.get("ChannelURL", ""), fields.get("ChannelSDP", ""))
-        groups = dict.fromkeys(address for value in catalog for match in GROUP.findall(value) if (address := multicast_address(match)))
+        groups: dict[str, str] = {}
+        for value in catalog:
+            for protocol, candidate in GROUP.findall(value):
+                if address := multicast_address(candidate):
+                    if protocol.lower() == "rtp":
+                        groups[address] = "rtp"
+                    else:
+                        groups.setdefault(address, "udp")
         live = next((url for value in catalog if (url := rtsp_url(value))), "")
         replay = catchup_url(rtsp_url(fields.get("TimeShiftURL", "")))
         if channel_id in rows:
             existing = rows[channel_id]
             existing.multicast = list(dict.fromkeys(existing.multicast + list(groups)))
+            for address, protocol in groups.items():
+                if protocol == "rtp":
+                    existing.multicast_protocols[address] = protocol
+                else:
+                    existing.multicast_protocols.setdefault(address, protocol)
             existing.live = existing.live or live
             existing.replay = existing.replay or replay
         else:
-            rows[channel_id] = IptvChannel(channel_id, name[:200], list(groups), live, replay)
+            rows[channel_id] = IptvChannel(channel_id, name[:200], list(groups), live, replay, groups)
     if not rows or (count is not None and count != len(rows)):
         raise IptvUpstreamError("运营商频道目录为空或频道数不完整，已保留上次线路")
     return list(rows.values())
@@ -200,7 +213,8 @@ def catalogue(channels: list[IptvChannel]) -> list[dict]:
         for slot, address in enumerate(channel.multicast):
             if address not in groups:
                 lines.append({"kind": "multicast", "key": f"mc:op:{channel.id}:{slot}", "epg_id": channel.id,
-                              "name": channel.name, "address": address})
+                              "name": channel.name, "address": address,
+                              "protocol": channel.multicast_protocols.get(address, "udp")})
                 groups.add(address)
     return lines
 

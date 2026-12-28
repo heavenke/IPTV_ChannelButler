@@ -143,7 +143,7 @@ def _parse_m3u(text: str) -> ParsedPlaylist:
             _warn(warnings, f"第 {line_number} 行：缺少频道名称，已跳过")
             continue
         if not is_live_url(url):
-            _warn(warnings, f"第 {line_number} 行：不支持的直播地址（支持 HTTP、HTTPS 和 RTSP），已跳过")
+            _warn(warnings, f"第 {line_number} 行：不支持的直播地址（支持 HTTP、HTTPS、RTSP 和 UDP/RTP 组播），已跳过")
             continue
         entries.append(ImportEntry(name=name, group=group, url=url))
 
@@ -186,7 +186,7 @@ def _parse_txt(text: str) -> ParsedPlaylist:
         for raw_url in urls:
             url = _clean_url(raw_url)
             if not is_live_url(url):
-                _warn(warnings, f"第 {line_number} 行：不支持的直播地址（支持 HTTP、HTTPS 和 RTSP），已跳过")
+                _warn(warnings, f"第 {line_number} 行：不支持的直播地址（支持 HTTP、HTTPS、RTSP 和 UDP/RTP 组播），已跳过")
                 continue
             entries.append(ImportEntry(name=name, group=current_group, url=url))
     return ParsedPlaylist(format="txt", entries=entries, warnings=warnings)

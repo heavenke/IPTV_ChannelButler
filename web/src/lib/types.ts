@@ -37,7 +37,7 @@ export interface IptvOptions extends IptvChannelOptions, IptvSchedule {
   domain: string
   port: number
   fcc: string
-  rtsp_forward: boolean
+  address_transform: boolean
 }
 
 export interface IptvSettings {
@@ -54,7 +54,7 @@ export interface IptvSettings {
   task: Task | null
 }
 
-export type IptvSettingsWrite = Omit<IptvOptions, keyof (IptvChannelOptions & IptvSchedule) | 'rtsp_forward'> & {
+export type IptvSettingsWrite = Omit<IptvOptions, keyof (IptvChannelOptions & IptvSchedule)> & {
   account: string
   mac: string
   password: string | null
