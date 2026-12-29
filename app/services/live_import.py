@@ -321,7 +321,9 @@ async def iter_import_events(
     channels_by_group_name: dict[tuple[int | None, str], LiveChannel] = {}
     channels_by_group_key: dict[tuple[int | None, str], list[LiveChannel]] = defaultdict(list)
     source_urls_by_channel: dict[int, set[str]] = {}
-    next_source_order: dict[int, int] = {}
+    from .channel_library import next_live_source_orders
+
+    source_scopes, next_source_order = await next_live_source_orders(session, channels)
     next_channel_order: dict[int | None, int] = {}
 
     for channel in channels:
@@ -332,9 +334,6 @@ async def iter_import_events(
         source_urls_by_channel[channel.id] = {
             source.url for source in channel.sources
         }
-        next_source_order[channel.id] = (
-            max((source.sort_order for source in channel.sources), default=0) + 1
-        )
     from ..models import ChannelAlias, LiveChannelBinding
 
     by_id = {channel.id: channel for channel in channels}
@@ -517,9 +516,10 @@ async def iter_import_events(
                         channels_by_group_name[(group_id, entry.name.casefold())] = channel
                         channels_by_group_key[(group_id, key)].append(channel)
                         source_urls_by_channel[channel.id] = set()
-                        next_source_order[channel.id] = 1
+                        source_scopes[channel.id] = (channel.group_id, -channel.id)
                         action = "created"
 
+                    source_scope = source_scopes[channel.id]
                     if entry.url in source_urls_by_channel[channel.id]:
                         sources_duplicate += 1
                         action = "duplicate"
@@ -529,7 +529,7 @@ async def iter_import_events(
                                 channel_id=channel.id,
                                 label="",
                                 url=entry.url,
-                                sort_order=next_source_order[channel.id],
+                                sort_order=next_source_order[source_scope],
                                 enabled=True,
                                 is_alive=True,
                                 last_checked_at=now,
@@ -540,7 +540,7 @@ async def iter_import_events(
                             )
                         )
                         source_urls_by_channel[channel.id].add(entry.url)
-                        next_source_order[channel.id] += 1
+                        next_source_order[source_scope] += 1
                         sources_added += 1
                         if channel.id not in created_channel_ids:
                             merged_channel_ids.add(channel.id)

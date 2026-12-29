@@ -135,7 +135,7 @@ export function OverviewPage() {
             </Link>
           </div>
           {recentTasks.length > 0 ? (
-            <ul className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto">
+            <ul className="flex min-h-0 flex-1 flex-col divide-y divide-white/[0.08] overflow-y-auto">
               {recentTasks.map((task) => <RecentTaskRow key={task.id} task={task} />)}
             </ul>
           ) : dashboard.isLoading ? (
@@ -294,14 +294,14 @@ function RecentTaskRow({ task }: { task: Task }) {
   const eventTime = task.finished_at ?? task.started_at ?? task.created_at
 
   return (
-    <li>
+    <li className="flex min-h-[46px] max-h-16 flex-1">
       <Link
         to={`/tasks?task=${task.id}`}
-        className="group grid min-h-[37px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-[3px] transition hover:bg-white/[0.05]"
+        className="group grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-1 transition hover:bg-white/[0.05]"
       >
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium leading-4 text-white/90" title={title}>{title}</p>
-          <p className="truncate text-[11px] leading-[13px] text-white/55">
+          <p className="truncate text-sm font-medium leading-5 text-white/90" title={title}>{title}</p>
+          <p className="mt-0.5 truncate text-[11px] leading-4 text-white/55">
             {isCollection && task.source_name ? `${type} · ` : ''}{triggerLabel(task.trigger)}
           </p>
         </div>

@@ -3,17 +3,19 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from ..database import SessionLocal, get_session
 from ..deps import require_user
 from ..models import Channel, ChannelGroupMembership, IptvLiveLine, IptvLiveMerge, LiveChannel, LiveChannelBinding, LiveGroup, LiveSource, Logo, Source, Task
 from ..schemas import (
+    DisabledLiveSourcesDelete,
     LiveChannelCreate,
     LiveChannelMerge,
     LiveChannelPatch,
@@ -24,11 +26,12 @@ from ..schemas import (
     LiveProbeRequest,
     LiveSourceCreate,
     LiveSourcePatch,
+    LiveSourceReorder,
 )
 from ..serializers import iso, task_dict
 from ..services.channel_library import get_or_create_master, library_group_index, local_logo_id, master_for_live, move_master, rename_master, set_master_logo, sync_channel_groups
-from ..services.iptv_collection import IPTV_SOURCE_KEY
-from ..services.live_health import apply_probe_result, check_source
+from ..services.iptv_collection import IPTV_SOURCE_KEY, remember_removed_lines
+from ..services.live_health import LiveSourceChanged, apply_probe_result, check_source
 from ..services.live_import import (
     MAX_IMPORT_BYTES,
     decode_import_bytes,
@@ -41,7 +44,7 @@ from ..services.live_import_jobs import (
     job_snapshot,
     start_import_job,
 )
-from ..services.live_playlist import build_m3u, build_txt, live_distribution_enabled
+from ..services.live_playlist import build_m3u, build_txt, live_channel_order, live_channel_sort_key, live_distribution_enabled
 from ..services.live_probe import ProbeResult, probe_live_url
 from ..services.live_rtsp import is_live_url
 from ..services.live_status import channel_has_alive_source, recompute_live_status
@@ -255,11 +258,21 @@ async def _next_channel_sort_order(session: AsyncSession, group_id: int | None) 
     return int(value or 0) + 1
 
 
+def _source_scope(channel: LiveChannel, binding: LiveChannelBinding | None):
+    if binding is None:
+        return LiveSource.channel_id == channel.id
+    return LiveSource.channel_id.in_(
+        select(LiveChannelBinding.live_channel_id).join(LiveChannel)
+        .where(LiveChannelBinding.channel_id == binding.channel_id, LiveChannel.group_id == channel.group_id)
+    )
+
+
 async def _next_source_sort_order(session: AsyncSession, channel_id: int) -> int:
+    channel = await session.get(LiveChannel, channel_id)
+    assert channel is not None
+    binding = await session.get(LiveChannelBinding, channel_id)
     value = (
-        await session.execute(
-            select(func.max(LiveSource.sort_order)).where(LiveSource.channel_id == channel_id)
-        )
+        await session.execute(select(func.max(LiveSource.sort_order)).where(_source_scope(channel, binding)))
     ).scalar_one_or_none()
     return int(value or 0) + 1
 
@@ -322,6 +335,14 @@ async def patch_group(
     if payload.name is not None:
         name = _clean_name(payload.name, "频道分组名称", 160)
         await _ensure_group_name(session, name, exclude_id=group.id)
+        if name != group.name:
+            iptv = await session.scalar(select(Source).where(Source.key == IPTV_SOURCE_KEY).with_for_update())
+            if iptv is not None:
+                options = dict((iptv.config or {}).get("options", {}))
+                changed = [key for key in ("multicast_group", "rtsp_group") if options.get(key) == group.name]
+                if changed:
+                    options.update(dict.fromkeys(changed, name))
+                    iptv.config = {**iptv.config, "options": options, "revision": uuid4().hex}
         group.name = name
         masters = select(ChannelGroupMembership.channel_id).where(ChannelGroupMembership.group_id == group.id)
         await session.execute(update(Channel).where(Channel.id.in_(masters)).values(group_name=name))
@@ -440,14 +461,8 @@ async def list_channels(
         return True
 
     filtered = [channel for channel in channels if matches(channel)]
-
-    def sort_key(channel: LiveChannel):
-        group = channel.group
-        if group is None:
-            return (1, 0, 0, channel.sort_order, channel.id)
-        return (0, group.sort_order, group.id, channel.sort_order, channel.id)
-
-    filtered.sort(key=sort_key)
+    order = await live_channel_order(session)
+    filtered.sort(key=lambda channel: live_channel_sort_key(channel, order))
     total = len(filtered)
     page = filtered[offset : offset + limit]
     bindings = dict((await session.execute(
@@ -887,6 +902,37 @@ async def create_source(
     return {"item": _source_dict(source), "probe": _probe_dict(result)}
 
 
+@router.post("/channels/{channel_id}/sources/reorder")
+async def reorder_sources(channel_id: int, payload: LiveSourceReorder, session: AsyncSession = Depends(get_session)) -> dict:
+    if session.get_bind().dialect.name == "sqlite":
+        await session.execute(text("BEGIN IMMEDIATE"))
+    await session.scalar(select(Source.id).where(Source.key == IPTV_SOURCE_KEY).with_for_update())
+    channel = await session.get(LiveChannel, channel_id)
+    if channel is None:
+        raise HTTPException(404, "频道不存在")
+    binding = await session.get(LiveChannelBinding, channel_id)
+    if binding is None:
+        await session.get(LiveChannel, channel_id, with_for_update=True)
+    else:
+        await session.get(Channel, binding.channel_id, with_for_update=True)
+    sources = list((await session.scalars(
+        select(LiveSource).where(_source_scope(channel, binding))
+        .order_by(LiveSource.sort_order, LiveSource.id).with_for_update()
+    )).all())
+    by_id = {source.id: source for source in sources}
+    if payload.source_id not in by_id or payload.anchor_id not in by_id:
+        raise HTTPException(409, "线路所属频道已变更，请刷新后重试")
+    if payload.source_id != payload.anchor_id:
+        source, anchor = by_id[payload.source_id], by_id[payload.anchor_id]
+        sources.remove(source)
+        target = sources.index(anchor) + (payload.placement == "after")
+        sources.insert(target, source)
+        for position, item in enumerate(sources):
+            item.sort_order = position
+    await session.commit()
+    return {"ok": True}
+
+
 @router.patch("/sources/{source_id}")
 async def patch_source(
     source_id: int,
@@ -975,6 +1021,65 @@ async def patch_source(
     return {"item": _source_dict(source)}
 
 
+def _disabled_source_rows():
+    peer = aliased(LiveChannel)
+    peer_binding = aliased(LiveChannelBinding)
+    healthy_peer = (
+        select(peer.id).select_from(peer).join(peer_binding, peer_binding.live_channel_id == peer.id)
+        .where(
+            peer_binding.channel_id == LiveChannelBinding.channel_id,
+            peer.group_id.is_not_distinct_from(LiveChannel.group_id),
+            peer.auto_disabled.is_(False),
+        ).correlate(LiveChannel, LiveChannelBinding).exists()
+    )
+    return (
+        select(LiveSource, LiveChannel.name, LiveGroup.name, IptvLiveLine.key)
+        .select_from(LiveSource).join(LiveChannel, LiveChannel.id == LiveSource.channel_id)
+        .outerjoin(LiveGroup, LiveGroup.id == LiveChannel.group_id)
+        .outerjoin(LiveChannelBinding, LiveChannelBinding.live_channel_id == LiveChannel.id)
+        .outerjoin(IptvLiveLine, IptvLiveLine.live_source_id == LiveSource.id)
+        .where(or_(
+            LiveSource.enabled.is_(False),
+            and_(LiveSource.is_alive.is_(False), LiveChannel.auto_disabled.is_(True), ~healthy_peer),
+        ))
+    )
+
+
+@router.get("/sources/disabled")
+async def list_disabled_sources(session: AsyncSession = Depends(get_session)) -> dict:
+    rows = (await session.execute(_disabled_source_rows().order_by(
+        LiveGroup.sort_order.nulls_last(), LiveGroup.id.nulls_last(), LiveChannel.name, LiveSource.sort_order, LiveSource.id,
+    ))).all()
+    return {"items": [
+        {"id": source.id, "channel_name": name, "group_name": group, "label": source.label, "url": source.url,
+         "reason": "automatic" if source.enabled else "manual", "iptv_managed": line_key is not None}
+        for source, name, group, line_key in rows
+    ]}
+
+
+@router.post("/sources/disabled/delete")
+async def delete_disabled_sources(payload: DisabledLiveSourcesDelete, session: AsyncSession = Depends(get_session)) -> dict:
+    if session.get_bind().dialect.name == "sqlite":
+        await session.execute(text("BEGIN IMMEDIATE"))
+    await session.scalar(select(Source.id).where(Source.key == IPTV_SOURCE_KEY).with_for_update())
+    requested = sorted(set(payload.ids))
+    removed_keys = set()
+    deleted = 0
+    for offset in range(0, len(requested), 500):
+        ids = requested[offset : offset + 500]
+        rows = (await session.execute(_disabled_source_rows().where(LiveSource.id.in_(ids))
+                                      .order_by(LiveSource.id).with_for_update(of=LiveSource))).all()
+        if rows:
+            await session.execute(delete(LiveSource).where(LiveSource.id.in_([row[0].id for row in rows])))
+            removed_keys.update(row[3] for row in rows if row[3] is not None)
+            deleted += len(rows)
+    if deleted:
+        await remember_removed_lines(session, removed_keys)
+        await recompute_live_status(session)
+    await session.commit()
+    return {"deleted": deleted, "skipped": len(requested) - deleted}
+
+
 @router.delete("/sources/{source_id}")
 async def delete_source(
     source_id: int,
@@ -998,12 +1103,12 @@ async def check_one_source(
     source = await session.get(LiveSource, source_id)
     if source is None:
         raise HTTPException(status_code=404, detail="直播源不存在")
-    if await session.scalar(select(IptvLiveLine.key).where(IptvLiveLine.live_source_id == source_id)):
-        raise HTTPException(status_code=409, detail="此线路由 IPTV 采集刷新，请在 IPTV 采集页面运行采集")
     try:
         result = await check_source(session, source)
+    except LiveSourceChanged as exc:
+        raise HTTPException(409, "检测期间线路已更新，请重新检测") from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"直播源检测失败：{exc}") from exc
+        raise HTTPException(status_code=502, detail="直播源检测失败，请稍后重试") from exc
     await session.refresh(source)
     return {"item": _source_dict(source), "probe": _probe_dict(result)}
 

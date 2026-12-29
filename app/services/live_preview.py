@@ -16,7 +16,7 @@ import httpx
 from fastapi import HTTPException, Response
 from fastapi.responses import StreamingResponse
 
-from .live_rtsp import RtspError, RtspUnavailable, live_url, network_ts_stream, read_ts, uses_network_video
+from .live_rtsp import RtspError, RtspUnavailable, is_rtsp_relay, live_url, network_ts_stream, read_ts, uses_network_video
 
 PreviewFormat = Literal["hls", "mpegts", "flv", "native"]
 Resource = tuple[int, int, str, str]
@@ -140,7 +140,7 @@ async def _prefix(chunks: AsyncIterator[bytes]) -> bytes:
 
 
 async def _open(
-    stack: AsyncExitStack, source: httpx.URL, target: httpx.URL, range_header: str | None = None,
+    stack: AsyncExitStack, source: httpx.URL, target: httpx.URL, range_header: str | None = None, *, read_timeout: float = 12,
 ) -> tuple[httpx.Response, httpx.URL]:
     try:
         await asyncio.wait_for(_upstream_slots.acquire(), timeout=3)
@@ -148,7 +148,7 @@ async def _open(
         raise HTTPException(503, "预览请求较多，请稍后重试") from exc
     stack.callback(_upstream_slots.release)
     client = await stack.enter_async_context(httpx.AsyncClient(
-        trust_env=False, follow_redirects=False, timeout=httpx.Timeout(12, connect=5),
+        trust_env=False, follow_redirects=False, timeout=httpx.Timeout(read_timeout, connect=5),
         limits=httpx.Limits(max_keepalive_connections=0),
     ))
     headers = {"Accept": "*/*", "Accept-Encoding": "identity"}
@@ -198,6 +198,10 @@ async def inspect_preview(source: str) -> PreviewFormat:
             raise HTTPException(422, "组播或 RTSP 直播地址无效") from exc
         return "mpegts"
     url = _media_url(source)
+    if is_rtsp_relay(source):
+        # The relay is already an MPEG-TS endpoint. Open it only when the
+        # player requests media so discovery doesn't create a second session.
+        return "mpegts"
     try:
         async with asyncio.timeout(15), AsyncExitStack() as stack:
             response, _ = await _open(stack, url, url)
@@ -305,13 +309,16 @@ async def preview_media(
         return await _preview_network_video(configured)
     source = _media_url(configured)
     target = _media_url(_lookup(token, user_id, source_id, configured)) if token else source
+    relay = token is None and is_rtsp_relay(configured)
+    if relay:
+        range_header = None
     if range_header and not _RANGE.fullmatch(range_header):
         raise HTTPException(416, "不支持此媒体范围请求")
     stack = AsyncExitStack()
     streaming = False
     try:
-        async with asyncio.timeout(18):
-            response, effective_url = await _open(stack, source, target, range_header)
+        async with asyncio.timeout(25 if relay else 18):
+            response, effective_url = await _open(stack, source, target, range_header, read_timeout=20 if relay else 12)
             headers = dict(_RESPONSE_HEADERS)
             for key in ("accept-ranges", "content-range"):
                 if key in response.headers:
@@ -322,6 +329,8 @@ async def preview_media(
             prefix = await _prefix(chunks)
             mime = _mime(response)
             mode = _format(prefix, mime)
+            if relay and mode != "mpegts":
+                raise HTTPException(502, "单播转发网关未返回有效的 MPEG-TS 数据")
             media_type = _output_type(mode, prefix, mime)
             if mode == "hls":
                 content = await _rewrite_playlist(prefix, chunks, effective_url, user_id, source_id, configured)

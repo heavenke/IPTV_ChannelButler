@@ -107,8 +107,7 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
-        options = IptvOptions(domain='http://iptv.example.test', multicast_enabled=True, rtsp_enabled=True,
-                              multicast_merge=False, rtsp_merge=False)
+        options = IptvOptions(domain='http://iptv.example.test', multicast_enabled=True, rtsp_enabled=True)
         lines = [
             {'kind': 'multicast', 'key': 'mc:op:1:0', 'name': 'CCTV -1综合高清', 'address': '239.77.0.86:5146', 'epg_id': '1'},
             {'kind': 'rtsp', 'key': 'rtsp:1', 'name': 'CCTV -1综合高清', 'address': 'rtsp://example.test/old', 'epg_id': '1'},
@@ -123,7 +122,8 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
             await patch_channel(channels[0].id, LiveChannelPatch(name='我的综合频道', group_id=group.id), session=session)
 
             lines[1]['address'] = 'rtsp://example.test/new'
-            options.multicast_merge = True
+            options.multicast_group = group.name
+            options.rtsp_group = group.name
             await sync_live(session, options, '', lines, 1)
             await session.commit()
             updated = (await session.scalars(select(LiveChannel))).all()
@@ -142,7 +142,7 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
-        options = IptvOptions(domain='http://iptv.example.test', multicast_enabled=True, multicast_merge=False)
+        options = IptvOptions(domain='http://iptv.example.test', multicast_enabled=True)
         start = datetime(2026, 12, 25, tzinfo=timezone.utc)
         stop = start + timedelta(hours=1)
         operator = {'kind': 'multicast', 'key': 'mc:op:1:0', 'name': '内部频道', 'address': '239.77.0.86:5146', 'epg_id': '1'}
@@ -191,8 +191,7 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
-        options = IptvOptions(domain='http://iptv.example.test', multicast_enabled=True, rtsp_enabled=True,
-                              multicast_merge=False, rtsp_merge=False)
+        options = IptvOptions(domain='http://iptv.example.test', multicast_enabled=True, rtsp_enabled=True)
 
         def lines(group, token):
             rows = gdct_iptv.catalogue([gdct_iptv.IptvChannel('514', '广东卫视', [group], f'rtsp://example.test/live?accountinfo={token}')])
@@ -232,29 +231,32 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
                 'catchup': 'rtsp://example.test/shift?playseek={utc:YmdHMS}-{utcend:YmdHMS}'}
         async with sessions() as session:
             group = LiveGroup(name='手工分组')
+            separate = LiveGroup(name='独立单播')
+            session.add(separate)
             channel = LiveChannel(name='广东卫视', group=group, sources=[LiveSource(url='https://example.test/manual', is_alive=True)])
             session.add(channel)
             await session.commit()
             manual_id = channel.id
-            await sync_live(session, IptvOptions(rtsp_enabled=True), '', [line], 1)
+            await sync_live(session, IptvOptions(rtsp_enabled=True, rtsp_group=group.name), '', [line], 1)
             await session.commit()
             first = await session.scalar(select(IptvLiveLine))
             source_id = first.live_source_id
             self.assertEqual((await session.get(LiveSource, source_id)).channel_id, manual_id)
             line['address'] = 'rtsp://example.test/live?accountinfo=new'
-            await sync_live(session, IptvOptions(rtsp_enabled=True, rtsp_merge=False, rtsp_group='独立单播'), '', [line], 1)
+            await sync_live(session, IptvOptions(rtsp_enabled=True, rtsp_group='独立单播'), '', [line], 1)
             await session.commit()
             new_source = await session.get(LiveSource, source_id)
-            self.assertEqual(new_source.channel_id, manual_id)
+            self.assertNotEqual(new_source.channel_id, manual_id)
+            self.assertEqual((await session.get(LiveChannel, new_source.channel_id)).group_id, separate.id)
             self.assertEqual(new_source.url, line['address'])
             self.assertIsNone(new_source.is_alive)
             await mark_detected(session)
             content = await build_m3u(session, base_url='http://epg.example.test')
-            self.assertIn('group-title="手工分组" catchup="default"', content)
+            self.assertIn('group-title="独立单播" catchup="default"', content)
             self.assertNotIn('accountinfo=old', content)
             await patch_channel(new_source.channel_id, LiveChannelPatch(name='自定义名字'), session=session)
             forwarding = IptvOptions(domain='http://iptv.example.test', fcc='192.0.2.20:8027',
-                                     rtsp_enabled=True, rtsp_forward=True, rtsp_merge=False, rtsp_group='独立单播')
+                                     rtsp_enabled=True, rtsp_forward=True, rtsp_group='独立单播')
             await sync_live(session, forwarding, 'relay', [line], 1)
             await session.commit()
             await mark_detected(session)
@@ -273,7 +275,7 @@ class IptvLiveTests(unittest.IsolatedAsyncioTestCase):
             await sync_live(session, IptvOptions(), '', [line], 1)
             await session.commit()
             self.assertEqual([row.url for row in (await session.scalars(select(LiveSource))).all()], ['https://example.test/manual'])
-            self.assertEqual([row.name for row in (await session.scalars(select(LiveGroup))).all()], ['手工分组'])
+            self.assertEqual({row.name for row in (await session.scalars(select(LiveGroup))).all()}, {'手工分组', '独立单播'})
 
 
 

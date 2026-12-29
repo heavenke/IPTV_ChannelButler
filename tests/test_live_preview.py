@@ -8,6 +8,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.services import live_preview
+from app.services.live_probe import probe_live_url
 
 
 class LivePreviewTests(unittest.IsolatedAsyncioTestCase):
@@ -38,6 +39,27 @@ class LivePreviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["content-type"], "video/mp2t")
         self.assertEqual(b"".join([chunk async for chunk in response.body_iterator]), data)
         self.assertEqual(len(requests), 2)
+
+    async def test_rtsp_relay_uses_one_preview_connection_and_probes_without_range(self) -> None:
+        data = (b"\x47" + bytes(187)) * 10
+        url = "http://gateway.example/rtsp/iptv.example:554/live?accountinfo=demo%2Ftoken&r2h-token=fixture"
+        requests = self.mock_origin(lambda request: httpx.Response(
+            400 if "range" in request.headers else 200, content=data,
+        ))
+        self.assertEqual(await live_preview.inspect_preview(url), "mpegts")
+        self.assertEqual(requests, [])
+
+        response = await live_preview.preview_media(url, 1, 1, None, "bytes=0-")
+        self.assertEqual(response.headers["content-type"], "video/mp2t")
+        self.assertEqual(b"".join([chunk async for chunk in response.body_iterator]), data)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(str(requests[0].url), url)
+
+        probe = await probe_live_url(url)
+        self.assertTrue(probe.ok)
+        self.assertEqual(probe.kind, "direct")
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(all("range" not in request.headers for request in requests))
 
     async def test_hls_rewrites_nested_playlist_and_limits_asset_access(self) -> None:
         root = "http://stream.example/master.m3u8"

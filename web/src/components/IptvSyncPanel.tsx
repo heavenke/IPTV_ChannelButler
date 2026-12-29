@@ -27,13 +27,14 @@ export function IptvSyncPanel({ settings }: { settings: IptvSettings }) {
     setDraft((previous) => ({ ...previous, [key]: value }))
   }
   const items = groups.data?.items ?? []
+  const canSync = Object.keys(draft).length > 0 || settings.catalogue.channels > 0
   return (
     <Panel className="mt-5 p-4 sm:p-5">
       <div className="mb-4 flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold">频道同步</h2>
         <Badge tone={settings.configured ? 'mint' : 'amber'}>{settings.configured ? '采集已配置' : '待配置 IPTV 采集'}</Badge>
       </div>
-      <form onSubmit={(event) => { event.preventDefault(); if (Object.keys(draft).length && !save.isPending) save.mutate(draft) }}>
+      <form onSubmit={(event) => { event.preventDefault(); if (canSync && !save.isPending) save.mutate(draft) }}>
         <fieldset disabled={save.isPending} className="grid gap-3 md:grid-cols-3">
           {(['multicast', 'rtsp'] as const).map((kind) => {
             const name = kind === 'multicast' ? '组播' : 'RTSP 单播'
@@ -46,13 +47,8 @@ export function IptvSyncPanel({ settings }: { settings: IptvSettings }) {
                     onChange={(value) => update(`${kind}_enabled`, value)} />
                 </div>
                 {options[`${kind}_enabled`] && <>
-                  <div className="flex items-center justify-between gap-2 text-sm text-white/65">
-                    <span>合入已有频道分组</span>
-                    <Toggle title={name + '合入已有频道分组'} checked={options[`${kind}_merge`]}
-                      onChange={(value) => update(`${kind}_merge`, value)} />
-                  </div>
                   <label className="block">
-                    <span className="field-label">{options[`${kind}_merge`] ? '未匹配频道的目标分组' : '目标分组'}</span>
+                    <span className="field-label">{name}目标分组</span>
                     <select className="field h-11" value={items.some((group) => group.name === selected) ? selected : ''} onChange={(event) => update(`${kind}_group`, event.target.value)}>
                       <option value="">未分组</option>
                       {items.map((group) => <option key={group.id} value={group.name}>{group.name}</option>)}
@@ -71,8 +67,8 @@ export function IptvSyncPanel({ settings }: { settings: IptvSettings }) {
           </div>
         </fieldset>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-white/55">频道名称和分组在频道库统一维护。</p>
-          <button type="submit" className="btn-signal" disabled={!Object.keys(draft).length || save.isPending}>
+          <p className="text-xs text-white/55">保存后，每类采集线路都会归入各自的目标分组。</p>
+          <button type="submit" className="btn-signal" disabled={!canSync || save.isPending}>
             {save.isPending ? <Spinner /> : <Save size={15} />}保存同步设置
           </button>
         </div>

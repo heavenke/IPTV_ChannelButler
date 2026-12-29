@@ -42,9 +42,8 @@ export function ChannelLibraryPage() {
   const lastPage = Math.max(1, Math.ceil(total / pageSize))
 
   function refresh() {
-    for (const key of ['channel-library', 'channel-library-groups', 'live-channels', 'live-groups', 'channels', 'programs', 'dashboard']) {
-      void client.invalidateQueries({ queryKey: [key] })
-    }
+    const keys = ['channel-library', 'channel-library-groups', 'live-channels', 'live-groups', 'channels', 'programs', 'dashboard']
+    return Promise.all(keys.map((key) => client.invalidateQueries({ queryKey: [key] })))
   }
 
   const reorder = useMutation({
@@ -163,7 +162,7 @@ export function ChannelLibraryPage() {
       {editor !== undefined && <ChannelForm channel={editor} groups={groups.data?.items ?? []} onClose={() => setEditor(undefined)}
         onSaved={() => { refresh(); setPage(1); setEditor(undefined) }} />}
       {groupManager && <GroupForm groups={groups.data?.items ?? []} onClose={() => setGroupManager(false)}
-        onChange={() => { refresh(); setGroup(''); setPage(1) }} />}
+        onReorder={refresh} onChange={() => { setGroup(''); setPage(1); return refresh() }} />}
       <ConfirmDialog open={Boolean(remove)} title="删除频道" description={'确认删除「' + (remove?.name ?? '') + '」？'}
         confirmLabel="删除" loading={removeChannel.isPending} onCancel={() => setRemove(null)}
         onConfirm={() => { if (remove) removeChannel.mutate(remove.id) }} />
@@ -229,14 +228,17 @@ function ChannelForm({ channel, groups, onClose, onSaved }: {
   )
 }
 
-function GroupForm({ groups, onClose, onChange }: {
+function GroupForm({ groups, onClose, onChange, onReorder }: {
   groups: CatalogGroup[]
   onClose: () => void
-  onChange: () => void
+  onChange: () => Promise<unknown>
+  onReorder: () => Promise<unknown>
 }) {
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<number | null>(null)
   const [target, setTarget] = useState<CatalogGroup | null>(null)
+  const draggedId = useRef<number | null>(null)
+  const [drop, setDrop] = useState<{ id: number; placement: 'before' | 'after' } | null>(null)
   const action = useMutation({
     mutationFn: async (operation: 'save' | 'delete' | number[]) => {
       if (Array.isArray(operation)) return api.reorderLiveGroups(operation)
@@ -244,32 +246,75 @@ function GroupForm({ groups, onClose, onChange }: {
       if (editing !== null) return api.updateLiveGroup(editing, { name: name.trim() })
       return api.createLiveGroup({ name: name.trim() })
     },
-    onSuccess: () => { onChange(); setName(''); setEditing(null); setTarget(null) },
+    onSuccess: (_result, operation) => {
+      if (Array.isArray(operation)) return onReorder()
+      setName('')
+      setEditing(null)
+      setTarget(null)
+      return onChange()
+    },
     onError: (error: Error) => toast.error(error.message),
   })
 
-  function move(index: number, direction: -1 | 1) {
-    const next = index + direction
+  function move(source: number, anchor: number, placement: 'before' | 'after') {
+    if (source === anchor || action.isPending) return
     const ids = groups.map((item) => item.id)
-    if (next >= 0 && next < ids.length) {
-      const item = ids.splice(index, 1)[0]
-      ids.splice(next, 0, item)
-      action.mutate(ids)
-    }
+    const index = ids.indexOf(source)
+    if (index < 0 || !ids.includes(anchor)) return
+    ids.splice(index, 1)
+    const next = ids.indexOf(anchor) + (placement === 'after' ? 1 : 0)
+    if (next === index) return
+    ids.splice(next, 0, source)
+    action.mutate(ids)
+  }
+
+  function finishDrag() {
+    draggedId.current = null
+    setDrop(null)
   }
 
   return (
-    <Modal open onClose={onClose} title="分组管理" width="max-w-xl" description="分组供 IPTV 直播和 IPTV 采集使用。">
+    <Modal open closeButtonOnly onClose={onClose} title="分组管理" width="max-w-xl" description="拖动分组可调整直播分发顺序。">
       <form className="mb-3 flex gap-2" onSubmit={(event: FormEvent) => { event.preventDefault(); if (name.trim()) action.mutate('save') }}>
         <input className="field" aria-label="分组名称" maxLength={160} placeholder="分组名称" value={name} onChange={(event) => setName(event.target.value)} required />
         <button className="btn-signal shrink-0" type="submit" disabled={!name.trim() || action.isPending}>{editing === null ? '新增分组' : '保存名称'}</button>
       </form>
       <ul className="max-h-80 divide-y divide-white/10 overflow-y-auto">
-        {groups.map((item, index) => <li key={item.id} className="flex items-center justify-between gap-2 py-2">
-          <div className="min-w-0"><p className="truncate text-sm">{item.name}</p><p className="text-xs text-white/55">{item.channel_count} 个频道</p></div>
+        {groups.map((item, index) => <li key={item.id}
+          onDragOver={(event) => {
+            if (draggedId.current === null || draggedId.current === item.id || action.isPending) return
+            allowDragOver(event)
+            const row = event.currentTarget.getBoundingClientRect()
+            const placement = event.clientY < row.top + row.height / 2 ? 'before' : 'after'
+            setDrop((previous) => previous?.id === item.id && previous.placement === placement ? previous : { id: item.id, placement })
+          }}
+          onDrop={(event) => {
+            if (draggedId.current === null) return
+            event.preventDefault()
+            const source = readDragId(event, draggedId.current)
+            const row = event.currentTarget.getBoundingClientRect()
+            if (source !== null) move(source, item.id, event.clientY < row.top + row.height / 2 ? 'before' : 'after')
+            finishDrag()
+          }}
+          className={clsx('relative flex items-center justify-between gap-2 py-2',
+            drop?.id === item.id && (drop.placement === 'before'
+              ? 'before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-signal-cyan'
+              : 'after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-signal-cyan'))}>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {groups.length > 1 && <span className="inline-flex shrink-0 cursor-grab touch-none p-2 text-white/55 active:cursor-grabbing"
+              draggable={!action.isPending} title="拖动调整分组顺序"
+              onDragStart={(event) => {
+                draggedId.current = item.id
+                writeDragId(event, item.id)
+              }}
+              onDragEnd={finishDrag}>
+              <GripVertical size={16} aria-hidden="true" />
+            </span>}
+            <div className="min-w-0"><p className="truncate text-sm">{item.name}</p><p className="text-xs text-white/55">{item.channel_count} 个频道</p></div>
+          </div>
           <div className="flex shrink-0 gap-1">
-            <button className="icon-btn" type="button" aria-label={'上移分组 ' + item.name} onClick={() => move(index,-1)} disabled={index === 0 || action.isPending}><ChevronUp size={14} /></button>
-            <button className="icon-btn" type="button" aria-label={'下移分组 ' + item.name} onClick={() => move(index,1)} disabled={index === groups.length - 1 || action.isPending}><ChevronDown size={14} /></button>
+            <button className="icon-btn" type="button" aria-label={'上移分组 ' + item.name} onClick={() => move(item.id, groups[index - 1].id, 'before')} disabled={index === 0 || action.isPending}><ChevronUp size={14} /></button>
+            <button className="icon-btn" type="button" aria-label={'下移分组 ' + item.name} onClick={() => move(item.id, groups[index + 1].id, 'after')} disabled={index === groups.length - 1 || action.isPending}><ChevronDown size={14} /></button>
             <button className="icon-btn" type="button" aria-label={'重命名分组 ' + item.name} onClick={() => { setEditing(item.id); setName(item.name) }}><Pencil size={14} /></button>
             <button className="icon-btn hover:text-rose-200" type="button" aria-label={'删除分组 ' + item.name} onClick={() => setTarget(item)}><Trash2 size={14} /></button>
           </div>

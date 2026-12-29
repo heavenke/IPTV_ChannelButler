@@ -290,7 +290,7 @@
 }
 
 .line-address {
-  @apply mt-2 block overflow-x-auto whitespace-nowrap rounded-md border border-white/[0.09] bg-ink-950/45 px-2.5 py-1.5 font-mono text-[11px] leading-5 text-white/80;
+  @apply block min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md border border-white/[0.09] bg-ink-950/45 px-2.5 py-1.5 font-mono text-[11px] leading-5 text-white/80;
 }
 
 .line-error {

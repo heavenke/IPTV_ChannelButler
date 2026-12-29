@@ -191,6 +191,7 @@ export function Modal({
   description,
   children,
   width = 'max-w-lg',
+  closeButtonOnly = false,
 }: {
   open: boolean
   onClose: () => void
@@ -198,6 +199,7 @@ export function Modal({
   description?: string
   children: ReactNode
   width?: string
+  closeButtonOnly?: boolean
 }) {
   const titleId = useId()
   const descriptionId = useId()
@@ -215,7 +217,7 @@ export function Modal({
       if (event.defaultPrevented || dialogs[dialogs.length - 1] !== panel) return
       if (event.key === 'Escape') {
         event.preventDefault()
-        closeRef.current()
+        if (!closeButtonOnly) closeRef.current()
       } else if (event.key === 'Tab') {
         const controls = Array.from(panel.querySelectorAll<HTMLElement>(
           'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
@@ -252,12 +254,12 @@ export function Modal({
         }
       })
     }
-  }, [open])
+  }, [open, closeButtonOnly])
 
   if (!open) return null
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-md">
-      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0" onClick={closeButtonOnly ? undefined : onClose} aria-hidden="true" />
       <div
         ref={panelRef}
         data-modal-panel

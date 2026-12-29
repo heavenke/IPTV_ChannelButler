@@ -5,6 +5,7 @@ import type {
   CatalogGroup,
   Channel,
   ChannelLogo,
+  DisabledLiveSource,
   Dashboard,
   DatabaseBackend,
   IptvCatalogueChannel,
@@ -303,8 +304,13 @@ export const api = {
     payload: { label?: string; url?: string; enabled?: boolean; sort_order?: number; group_id?: number | null },
   ) =>
     request<{ item: LiveSource }>(`/api/live/sources/${id}`, json('PATCH', payload)),
+  reorderLiveSource: (channelId: number, payload: { source_id: number; anchor_id: number; placement: 'before' | 'after' }) =>
+    request<{ ok: boolean }>(`/api/live/channels/${channelId}/sources/reorder`, json('POST', payload)),
   deleteLiveSource: (id: number) =>
     request<{ ok: boolean }>(`/api/live/sources/${id}`, { method: 'DELETE' }),
+  disabledLiveSources: () => request<{ items: DisabledLiveSource[] }>('/api/live/sources/disabled'),
+  deleteDisabledLiveSources: (ids: number[]) =>
+    request<{ deleted: number; skipped: number }>('/api/live/sources/disabled/delete', json('POST', { ids })),
   checkLiveSource: (id: number) =>
     request<{ item: LiveSource; probe: LiveProbeResult }>(
       `/api/live/sources/${id}/check`,

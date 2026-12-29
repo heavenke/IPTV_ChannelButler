@@ -46,6 +46,19 @@ def uses_network_video(value: str) -> bool:
     return value.partition("://")[0].lower() in NETWORK_VIDEO_SCHEMES
 
 
+def is_rtsp_relay(value: str) -> bool:
+    """Recognize rtp2httpd's HTTP unicast URL format."""
+    try:
+        url = urlsplit(value)
+        prefix, marker, authority, *_ = url.path.split("/")
+        if url.scheme not in {"http", "https"} or prefix or marker != "rtsp" or not authority:
+            return False
+        upstream = urlsplit(f"//{authority}")
+        return bool(upstream.hostname and upstream.port)
+    except ValueError:
+        return False
+
+
 class RtspError(Exception):
     pass
 

@@ -4,7 +4,10 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock3,
+  GripVertical,
   MonitorPlay,
   Pencil,
   Play,
@@ -33,10 +36,13 @@ import {
   Toggle,
 } from '../components/ui'
 import { SourceEditorDialog } from '../components/LiveDialogs'
+import { DisabledLiveSourcesDialog } from '../components/DisabledLiveSourcesDialog'
+import { LiveSourceAddress } from '../components/LiveSourceAddress'
 import { ImportLiveDialog } from '../components/ImportLiveDialog'
 import { LivePreview } from '../components/LivePreview'
 import { api } from '../lib/api'
 import { channelLibraryPath } from '../lib/channelLibraryRoutes'
+import { allowDragOver, readDragId, writeDragId } from '../lib/drag'
 import { relativeTime } from '../lib/format'
 import type {
   LiveChannel,
@@ -145,6 +151,7 @@ export default function LivePage() {
   const [previewChoice, setPreviewChoice] = useState<{ channelId: number; sourceId: number; attempt: number } | null>(null)
   const [addSourceOpen, setAddSourceOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [disabledSourcesOpen, setDisabledSourcesOpen] = useState(false)
   const [attachNew, setAttachNew] = useState(false)
   const [catalogChannelId, setCatalogChannelId] = useState('')
   const [catalogSearch, setCatalogSearch] = useState('')
@@ -156,6 +163,8 @@ export default function LivePage() {
   const [sourceDialogOpen, setSourceDialogOpen] = useState(false)
   const [editingSource, setEditingSource] = useState<LiveSource | null>(null)
   const previewAreaRef = useRef<HTMLDivElement>(null)
+  const draggedSourceId = useRef<number | null>(null)
+  const [sourceDrop, setSourceDrop] = useState<{ id: number; placement: 'before' | 'after' } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<LiveSource | null>(null)
 
   const [sourceUrl, setSourceUrl] = useState('')
@@ -171,29 +180,9 @@ export default function LivePage() {
     queryClient.invalidateQueries({ queryKey: ['tasks'] })
   }
 
-  const groupOrder = useMemo(() => {
-    const map = new Map<number, number>()
-    groups.forEach((group, index) => map.set(group.id, index))
-    return map
-  }, [groups])
-
-  const sortedChannels = useMemo(() => {
-    const list = [...channels]
-    list.sort((left, right) => {
-      const leftGroup =
-        left.group_id === null ? Number.MAX_SAFE_INTEGER : groupOrder.get(left.group_id) ?? 0
-      const rightGroup =
-        right.group_id === null ? Number.MAX_SAFE_INTEGER : groupOrder.get(right.group_id) ?? 0
-      if (leftGroup !== rightGroup) return leftGroup - rightGroup
-      if (left.sort_order !== right.sort_order) return left.sort_order - right.sort_order
-      return left.id - right.id
-    })
-    return list
-  }, [channels, groupOrder])
-
   const filteredChannels = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase()
-    return sortedChannels.filter((channel) => {
+    return channels.filter((channel) => {
       if (groupFilter === 'ungrouped' && channel.group_id !== null) return false
       if (typeof groupFilter === 'number' && channel.group_id !== groupFilter) return false
       if (!needle) return true
@@ -206,9 +195,9 @@ export default function LivePage() {
         )
       )
     })
-  }, [groupFilter, search, sortedChannels])
+  }, [groupFilter, search, channels])
 
-  const selectedChannel = sortedChannels.find((channel) => channel.id === selectedId) || null
+  const selectedChannel = channels.find((channel) => channel.id === selectedId) || null
   const selectedStatus = selectedChannel ? channelStatus(selectedChannel) : null
   const selectedSources = [...(selectedChannel?.sources ?? [])]
     .sort((left, right) => left.sort_order - right.sort_order || left.id - right.id)
@@ -293,6 +282,25 @@ export default function LivePage() {
     onError: (error: Error) => toast.error(error.message),
   })
 
+  const sourceReorder = useMutation({
+    mutationFn: ({ channelId, sourceId, anchorId, placement }: {
+      channelId: number; sourceId: number; anchorId: number; placement: 'before' | 'after'
+    }) => api.reorderLiveSource(channelId, { source_id: sourceId, anchor_id: anchorId, placement }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['live-channels'] }),
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  function moveSource(sourceId: number, anchorId: number, placement: 'before' | 'after') {
+    if (selectedChannel && sourceId !== anchorId && !sourceReorder.isPending) {
+      sourceReorder.mutate({ channelId: selectedChannel.id, sourceId, anchorId, placement })
+    }
+  }
+
+  function finishSourceDrag() {
+    draggedSourceId.current = null
+    setSourceDrop(null)
+  }
+
   const sourceUpdate = useMutation({
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
       api.updateLiveSource(id, { enabled }),
@@ -331,6 +339,7 @@ export default function LivePage() {
   const deadSources = enabledSources.filter((source) => source.is_alive === false)
   const untestedCount = enabledSources.length - aliveSources.length - deadSources.length
   const autoDisabledChannels = channels.filter((channel) => channel.auto_disabled).length
+  const hasManuallyDisabledSource = allSources.some((source) => !source.enabled)
   const ungroupedCount = channels.filter((channel) => channel.group_id === null).length
 
   const submitAddSource = (event: FormEvent) => {
@@ -385,7 +394,12 @@ export default function LivePage() {
               <span className="live-metric-note"> · {groupsQuery.data ? groups.length : '—'} 个分组</span>
             </p>
           </div>
-          {autoDisabledChannels > 0 && <Badge tone="rose">{autoDisabledChannels} 个自动禁用</Badge>}
+          {(autoDisabledChannels > 0 || hasManuallyDisabledSource) && (
+            <button type="button" className="shrink-0 rounded-full hover:bg-white/10 focus-visible:outline focus-visible:outline-signal-violet"
+              title="管理已禁用线路" onClick={() => setDisabledSourcesOpen(true)}>
+              <Badge tone="rose">{autoDisabledChannels > 0 ? `${autoDisabledChannels} 个自动禁用` : '管理已停用线路'}</Badge>
+            </button>
+          )}
         </Panel>
         <Panel className="live-metric">
           <span className="live-metric-icon metric-mint"><RadioTower size={17} /></span>
@@ -581,14 +595,52 @@ export default function LivePage() {
                       const checking = sourceCheck.isPending && sourceCheck.variables === source.id
                       const showKind = source.last_check_kind === 'hls' || source.last_check_kind === 'direct'
                       return (
-                        <div key={source.id} className="line-card" data-tone={status.dot}>
+                        <div key={source.id} data-tone={status.dot}
+                          className={clsx('line-card', sourceDrop?.id === source.id && (sourceDrop.placement === 'before'
+                            ? 'before:absolute before:inset-x-3 before:top-0 before:h-0.5 before:bg-signal-cyan'
+                            : 'after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:bg-signal-cyan'))}
+                          onDragOver={(event) => {
+                            if (draggedSourceId.current === null || draggedSourceId.current === source.id || sourceReorder.isPending) return
+                            allowDragOver(event)
+                            const row = event.currentTarget.getBoundingClientRect()
+                            setSourceDrop({ id: source.id, placement: event.clientY < row.top + row.height / 2 ? 'before' : 'after' })
+                          }}
+                          onDrop={(event) => {
+                            if (draggedSourceId.current === null) return
+                            event.preventDefault()
+                            const id = readDragId(event, draggedSourceId.current)
+                            const row = event.currentTarget.getBoundingClientRect()
+                            if (id !== null) moveSource(id, source.id, event.clientY < row.top + row.height / 2 ? 'before' : 'after')
+                            finishSourceDrag()
+                          }}>
                           <span className="line-indicator"><StatusDot tone={status.dot} pulse={checking} /></span>
                           <div className="line-card-heading">
+                            {selectedSources.length > 1 && (
+                              <span className="inline-flex shrink-0 cursor-grab p-1 text-white/55 active:cursor-grabbing"
+                                draggable={!sourceReorder.isPending} title="拖动调整线路分发顺序"
+                                onDragStart={(event) => {
+                                  draggedSourceId.current = source.id
+                                  writeDragId(event, source.id)
+                                }}
+                                onDragEnd={finishSourceDrag}>
+                                <GripVertical size={15} aria-hidden="true" />
+                              </span>
+                            )}
                             <h3 className="truncate text-sm font-semibold" title={name}>{name}</h3>
                             {showKind && <Badge tone="neutral">{kind}</Badge>}
                             <Badge tone={status.tone}>{status.label}</Badge>
+                            {selectedSources.length > 1 && (
+                              <div className="flex shrink-0 gap-1">
+                                <button type="button" className="icon-btn h-6 w-6" aria-label={`上移 ${name}`}
+                                  disabled={index === 0 || sourceReorder.isPending}
+                                  onClick={() => moveSource(source.id, selectedSources[index - 1].id, 'before')}><ChevronUp size={13} /></button>
+                                <button type="button" className="icon-btn h-6 w-6" aria-label={`下移 ${name}`}
+                                  disabled={index === selectedSources.length - 1 || sourceReorder.isPending}
+                                  onClick={() => moveSource(source.id, selectedSources[index + 1].id, 'after')}><ChevronDown size={13} /></button>
+                              </div>
+                            )}
                           </div>
-                          <code className="line-address" title={source.url} tabIndex={0}>{source.url}</code>
+                          <LiveSourceAddress url={source.url} />
                           {source.last_error && !source.is_alive && (
                             <p className="line-error">{source.last_error}</p>
                           )}
@@ -765,6 +817,7 @@ export default function LivePage() {
         />
       )}
       {importOpen && <ImportLiveDialog onClose={() => setImportOpen(false)} />}
+      {disabledSourcesOpen && <DisabledLiveSourcesDialog onClose={() => setDisabledSourcesOpen(false)} onRemoved={refreshLive} />}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="删除直播线路"

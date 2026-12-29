@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import NoReturn
 from urllib.parse import urljoin, urlsplit
 
-from .live_rtsp import LIVE_SCHEMES, RtspError, RtspUnavailable, live_url, network_ts_stream, uses_network_video
+from .live_rtsp import LIVE_SCHEMES, RtspError, RtspUnavailable, is_rtsp_relay, live_url, network_ts_stream, uses_network_video
 
 import httpx
 
@@ -378,13 +378,13 @@ async def _run_probe(
         )
         return await _probe_hls(client, playlist, hop=0, entry=playlist, state=state)
 
-    # 非 .m3u8 地址：先按普通直播流做一次带 Range 的低流量读取。
+    # rtp2httpd 的 RTSP 实时转发使用普通 GET。读取仍受字节上限约束。
     initial = await _fetch(
         client,
         url,
         stage=_STAGE_ENTRY,
         limit=_DIRECT_READ_LIMIT,
-        range_header=_RANGE_DIRECT,
+        range_header=None if is_rtsp_relay(url) else _RANGE_DIRECT,
         state=state,
     )
     detected_hls = _is_hls_content_type(initial.content_type) or _has_m3u8_header(initial.body)

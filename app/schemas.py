@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -105,6 +105,16 @@ class LiveSourcePatch(BaseModel):
     url: str | None = Field(default=None, min_length=8, max_length=4000)
     enabled: bool | None = None
     sort_order: int | None = Field(default=None, ge=0)
+
+
+class LiveSourceReorder(BaseModel):
+    source_id: int = Field(gt=0)
+    anchor_id: int = Field(gt=0)
+    placement: Literal["before", "after"]
+
+
+class DisabledLiveSourcesDelete(BaseModel):
+    ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1)
 
 
 class LiveGroupReorder(BaseModel):

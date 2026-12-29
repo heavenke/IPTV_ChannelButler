@@ -23,12 +23,10 @@ def _active_group(group: LiveGroup | None) -> bool:
 
 
 def _eligible_sources(channel: LiveChannel, only_alive: bool) -> list[LiveSource]:
-    sources = [
-        source
-        for source in sorted(channel.sources, key=lambda item: (item.sort_order, item.id))
+    return [
+        source for source in channel.sources
         if source.enabled and (not only_alive or source.is_alive is True)
     ]
-    return sources
 
 
 async def _load_channels(session: AsyncSession) -> list[LiveChannel]:
@@ -43,6 +41,12 @@ async def _load_channels(session: AsyncSession) -> list[LiveChannel]:
             .order_by(LiveChannel.id)
         )
     ).scalars().all()
+
+
+def live_channel_sort_key(channel: LiveChannel, order: dict[int, int]):
+    group = channel.group
+    rank = (channel.id not in order, order.get(channel.id, channel.sort_order), channel.sort_order, channel.id)
+    return (0, group.sort_order, group.id, *rank) if group else (1, 0, 0, *rank)
 
 
 def _playlist_channels(
@@ -66,12 +70,7 @@ def _playlist_channels(
             continue
         selected.append((channel, group, sources))
 
-    def sort_key(item: tuple[LiveChannel, LiveGroup | None, list[LiveSource]]):
-        channel, group, _ = item
-        rank = (channel.id not in order, order.get(channel.id, channel.sort_order), channel.sort_order, channel.id)
-        return (0, group.sort_order, group.id, *rank) if group else (1, 0, 0, *rank)
-
-    selected.sort(key=sort_key)
+    selected.sort(key=lambda item: live_channel_sort_key(item[0], order))
     return selected
 
 
@@ -103,11 +102,24 @@ async def _catalog_entries(session: AsyncSession, selected) -> dict[int, Catalog
     }
 
 
-async def _library_order(session: AsyncSession) -> dict[int, int]:
+async def live_channel_order(session: AsyncSession) -> dict[int, int]:
     return dict((await session.execute(
         select(LiveChannelBinding.live_channel_id, ChannelLibraryOrder.position)
         .join(ChannelLibraryOrder, ChannelLibraryOrder.channel_id == LiveChannelBinding.channel_id)
     )).all())
+
+
+def _ordered_sources(selected, catalogue: dict[int, CatalogEntry]):
+    grouped: dict[tuple[int | None, int], tuple[LiveChannel, LiveGroup | None, list[LiveSource]]] = {}
+    for channel, group, sources in selected:
+        master = catalogue.get(channel.id)
+        key = (channel.group_id, master.id if master else -channel.id)
+        if key not in grouped:
+            grouped[key] = channel, group, []
+        grouped[key][2].extend(sources)
+    for channel, group, sources in grouped.values():
+        sources.sort(key=lambda source: (source.sort_order, source.id))
+        yield channel, group, sources
 
 
 async def build_txt(
@@ -121,13 +133,13 @@ async def build_txt(
         return ""
     channels = await _load_channels(session)
     selected = _playlist_channels(
-        channels, only_alive=only_alive, group_id=group_id, order=await _library_order(session)
+        channels, only_alive=only_alive, group_id=group_id, order=await live_channel_order(session)
     )
     catalogue = await _catalog_entries(session, selected)
     seen: set[tuple[int, int | None, str]] = set()
     lines: list[str] = []
     current_group: int | None | object = object()
-    for channel, group, sources in selected:
+    for channel, group, sources in _ordered_sources(selected, catalogue):
         group_key = group.id if group is not None else None
         master = catalogue.get(channel.id)
         for source in sources:
@@ -159,13 +171,13 @@ async def build_m3u(
         return "#EXTM3U\n"
     channels = await _load_channels(session)
     selected = _playlist_channels(
-        channels, only_alive=only_alive, group_id=group_id, order=await _library_order(session)
+        channels, only_alive=only_alive, group_id=group_id, order=await live_channel_order(session)
     )
     base = base_url.rstrip("/")
     catalogue = await _catalog_entries(session, selected)
     lines = ["#EXTM3U"]
     seen: set[tuple[int, int | None, str, str | None]] = set()
-    for channel, group, sources in selected:
+    for channel, group, sources in _ordered_sources(selected, catalogue):
         group_title = group.name if group is not None else "未分组"
         master = catalogue.get(channel.id)
         name = master.name if master else channel.name

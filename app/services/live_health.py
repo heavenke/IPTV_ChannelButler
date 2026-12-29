@@ -12,11 +12,22 @@ from ..database import SessionLocal
 from ..models import LiveSource, Setting
 from .live_concurrency import HostConcurrencyLimiter
 from .live_probe import ProbeResult, probe_live_url
+from .live_rtsp import is_rtsp_relay
 from .live_status import recompute_live_status
 
 
 MAX_CONCURRENT_PROBES = 8
 MAX_CONCURRENT_PROBES_PER_HOST = 3
+
+
+class LiveSourceChanged(Exception):
+    pass
+
+
+async def _probe_source(url: str, client: httpx.AsyncClient | None = None) -> ProbeResult:
+    if is_rtsp_relay(url):
+        return await probe_live_url(url, timeout=18, client=client)
+    return await probe_live_url(url, client=client)
 
 
 def apply_probe_result(
@@ -38,11 +49,15 @@ async def check_source(
     client: httpx.AsyncClient | None = None,
 ) -> ProbeResult:
     """Probe one source, persist the result and refresh channel/group flags."""
-    result = await probe_live_url(source.url, client=client)
-    apply_probe_result(source, result)
+    source_id, url = source.id, source.url
+    result = await _probe_source(url, client)
+    current = await session.get(LiveSource, source_id, populate_existing=True, with_for_update=True)
+    if current is None or current.url != url:
+        raise LiveSourceChanged
+    apply_probe_result(current, result)
     await recompute_live_status(session)
     await session.commit()
-    await session.refresh(source)
+    await session.refresh(current)
     return result
 
 
@@ -71,7 +86,7 @@ async def check_all_sources(logger=None) -> dict:
         source_id, url = item
         async with limiter.slot(url):
             try:
-                result = await probe_live_url(url, client=client)
+                result = await _probe_source(url, client)
             except Exception as exc:  # noqa: BLE001 - one bad source must not stop the run
                 result = ProbeResult(
                     ok=False,

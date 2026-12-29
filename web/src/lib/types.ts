@@ -20,10 +20,8 @@ export type SourceKind = 'official' | 'custom' | 'iptv'
 export interface IptvChannelOptions {
   include_epg: boolean
   multicast_enabled: boolean
-  multicast_merge: boolean
   multicast_group: string
   rtsp_enabled: boolean
-  rtsp_merge: boolean
   rtsp_group: string
 }
 
@@ -310,6 +308,16 @@ export interface LiveChannel {
   sources: LiveSource[]
   created_at: string
   updated_at: string
+}
+
+export interface DisabledLiveSource {
+  id: number
+  channel_name: string
+  group_name: string | null
+  label: string
+  url: string
+  reason: 'manual' | 'automatic'
+  iptv_managed: boolean
 }
 
 export interface LiveProbeResult {

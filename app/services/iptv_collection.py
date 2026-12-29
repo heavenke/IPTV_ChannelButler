@@ -33,8 +33,8 @@ IPTV_TASK_TYPE = "iptv_collect"
 IPTV_TASK_TITLE = "广东电信 IPTV 采集"
 SNAPSHOT_KEY = "iptv_last_catalogue"
 GUIDE_KEY = "iptv_last_guide"
-LAYOUT_KEY = "iptv_live_placement"
 NAMES_KEY = "iptv_custom_channel_names"
+REMOVED_LINES_KEY = "iptv_removed_live_lines"
 
 
 async def iptv_collection_enabled(session) -> bool:
@@ -49,17 +49,14 @@ async def iptv_collection_enabled(session) -> bool:
 class IptvChannelOptions(BaseModel):
     include_epg: bool = False
     multicast_enabled: bool = False
-    multicast_merge: bool = True
     multicast_group: str = Field(default="", max_length=160)
     rtsp_enabled: bool = False
-    rtsp_merge: bool = True
     rtsp_group: str = Field(default="", max_length=160)
 
     @field_validator("multicast_group", "rtsp_group")
     @classmethod
     def group_format(cls, value: str) -> str:
-        value = " ".join(value.split())
-        return value
+        return value.strip()
 
 
 class IptvOptions(IptvChannelOptions):
@@ -205,6 +202,14 @@ async def set_value(session, key: str, value: object) -> None:
         setting.value = value
 
 
+async def remember_removed_lines(session, keys: set[str]) -> None:
+    if not keys:
+        return
+    row = await session.get(Setting, REMOVED_LINES_KEY, with_for_update=True)
+    await set_value(session, REMOVED_LINES_KEY, sorted(keys | set(row.value if row else [])))
+    await session.execute(delete(IptvLiveMerge).where(IptvLiveMerge.line_key.in_(keys)))
+
+
 async def remember_channel_names(session, channel_ids: list[int], name: str) -> None:
     keys = (await session.scalars(select(IptvLiveLine.key).join(IptvLiveLine.source)
                                  .where(LiveSource.channel_id.in_(channel_ids)))).all()
@@ -290,6 +295,12 @@ async def remove_legacy_supplements(session) -> None:
 
 
 async def sync_live(session, options: IptvOptions, token: str, lines: list[dict], source_id: int) -> dict:
+    from .channel_library import bind_catalogue, next_live_source_orders, refresh_live_channels, sync_channel_groups
+
+    await refresh_live_channels(session)
+    removed_setting = await session.get(Setting, REMOVED_LINES_KEY)
+    known_removed = set(removed_setting.value if removed_setting else [])
+    removed = known_removed.copy()
     existing = {item.key: item for item in (await session.scalars(
         select(IptvLiveLine).options(selectinload(IptvLiveLine.source))
     )).all()}
@@ -300,25 +311,17 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
     channels_by_id = {channel.id: channel for channel in channels}
     saved_names_setting = await session.get(Setting, NAMES_KEY)
     saved_names = dict(saved_names_setting.value) if saved_names_setting else {}
-    customized_channels = {line.source.channel_id for key, line in existing.items() if key in saved_names}
-    merged_channels = dict((await session.execute(select(IptvLiveMerge.line_key, IptvLiveMerge.channel_id))).all())
-    customized_channels.update(merged_channels.values())
-    old_layout_setting = await session.get(Setting, LAYOUT_KEY)
-    old_layout = dict(old_layout_setting.value) if old_layout_setting else {}
-    match_index = defaultdict(list)
-    by_group = {}
-    by_group_name = {}
+    placements = {item.line_key: item for item in (await session.scalars(select(IptvLiveMerge))).all()}
+    by_identity = {}
+    by_name = {}
     manual = defaultdict(set)
     next_channel = defaultdict(int)
-    next_source = {}
+    source_scopes, next_source = await next_live_source_orders(session, channels)
     for channel in channels:
-        key = channel_identity(channel.name).key
-        match_index[key].append(channel)
-        by_group.setdefault((channel.group_id, key), channel)
-        by_group_name.setdefault((channel.group_id, channel.name.casefold()), channel)
+        by_identity.setdefault((channel.group_id, channel_identity(channel.name).key), channel)
+        by_name.setdefault((channel.group_id, channel.name.casefold()), channel)
         next_channel[channel.group_id] = max(next_channel[channel.group_id], channel.sort_order + 1)
-        next_source[channel.id] = max((row.sort_order + 1 for row in channel.sources), default=0)
-        manual[channel.id].update(row.url for row in channel.sources if row.id not in managed_source_ids)
+        manual[source_scopes[channel.id]].update(row.url for row in channel.sources if row.id not in managed_source_ids)
 
     registered = {
         provider_id: (name, group_id)
@@ -329,38 +332,52 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
         )).all()
     }
     modes = {
-        "multicast": (options.multicast_enabled, options.multicast_merge, options.multicast_group),
-        "rtsp": (options.rtsp_enabled, options.rtsp_merge, options.rtsp_group),
+        "multicast": (options.multicast_enabled, groups.get(options.multicast_group)),
+        "rtsp": (options.rtsp_enabled, groups.get(options.rtsp_group)),
     }
-    layout = {kind: [merge, name] for kind, (_, merge, name) in modes.items()}
-    isolated_names = {name for enabled, merge, name in modes.values() if enabled and not merge}
-    isolated_ids = {group.id for name, group in groups.items() if name in isolated_names}
     desired = set()
     desired_urls = set()
     stats = {"multicast": 0, "rtsp": 0}
     for row in lines:
-        enabled, merge, group_name = modes[row["kind"]]
+        enabled, group = modes[row["kind"]]
         if not enabled:
             continue
         legacy_key = f'mc:{row["address"]}' if row["kind"] == "multicast" else None
+        if row["key"] in removed or legacy_key in removed:
+            removed.add(row["key"])
+            continue
         line = existing.get(row["key"]) or existing.get(legacy_key)
         prior = channels_by_id.get(line.source.channel_id) if line else None
         saved_name = saved_names.get(row["key"]) or saved_names.get(legacy_key)
         if legacy_key in saved_names and saved_name:
             saved_names[row["key"]] = saved_name
-        key = channel_identity(row["name"]).key
-        group = groups.get(group_name)
         group_id = group.id if group else None
-        candidates = [item for item in match_index.get(key, []) if item.group_id not in isolated_ids]
-        in_group = [item for item in candidates if item.group_id == group_id]
-        if in_group:
-            candidates = in_group
-        elif len({item.group_id for item in candidates}) > 1:
-            candidates = []
-        reference = next((item for item in candidates if item.id not in own_channels), None)
+        placement = placements.get(row["key"]) or placements.get(legacy_key)
+        channel = channels_by_id.get(placement.channel_id) if placement else None
+        if channel is not None and channel.group_id != group_id:
+            # The selected group also supersedes placements left by old syncs.
+            await session.delete(placement)
+            placements.pop(placement.line_key, None)
+            channel = None
+
         established = registered.get(row["epg_id"])
         registered_name = established[0] if established and established[1] == group_id else None
-        name = saved_name or (prior.name if prior else registered_name) or (reference.name if reference else row["name"])
+        prior_name = prior.name if prior is not None and prior.group_id == group_id else None
+        name = saved_name or prior_name or registered_name or row["name"]
+        identity = channel_identity(name).key
+        if channel is None:
+            channel = by_name.get((group_id, name.casefold())) or by_identity.get((group_id, identity))
+        if channel is None:
+            channel = LiveChannel(group_id=group_id, name=name, sort_order=next_channel[group_id], enabled=True)
+            next_channel[group_id] += 1
+            session.add(channel)
+            await session.flush()
+            session.add(IptvLiveChannel(channel_id=channel.id))
+            own_channels.add(channel.id)
+            channels_by_id[channel.id] = channel
+            by_name[(group_id, name.casefold())] = channel
+            by_identity[(group_id, identity)] = channel
+            source_scopes[channel.id] = (group_id, -channel.id)
         url = row["address"]
         catchup = row.get("catchup") or None
         if row["kind"] == "multicast":
@@ -370,52 +387,10 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
             url = rtsp_distribution_url(options, url, token)
             if catchup:
                 catchup = rtsp_distribution_url(options, catchup, token)
-        original_key = channel_identity(name).key
-        channel = channels_by_id.get(merged_channels.get(row["key"]))
-        policy = layout[row["kind"]]
-        if channel is None and prior is not None and (saved_name or (group_name and group is None)):
-            channel = prior
-        if channel is None and prior and old_layout.get(row["kind"], policy) == policy:
-            if merge and prior.group_id not in isolated_ids:
-                channel = reference if reference and prior.id in own_channels and prior.id not in customized_channels else prior
-            if not merge and prior.group_id == group_id:
-                channel = prior
-        if merge and channel is None:
-            named_candidates = match_index.get(original_key, []) if saved_name else []
-            channel = next((item for item in named_candidates if item.group_id == group_id and item.name == saved_name), None)
-            channel = channel or reference
-            channel = channel or next(iter(candidates), None)
-        if channel is None:
-            channel = by_group.get((group_id, original_key))
-            if channel is None:
-                channel = LiveChannel(group_id=group_id, name=name, sort_order=next_channel[group_id], enabled=True)
-                next_channel[group_id] += 1
-                session.add(channel)
-                await session.flush()
-                session.add(IptvLiveChannel(channel_id=channel.id))
-                own_channels.add(channel.id)
-                channels_by_id[channel.id] = channel
-                by_group[(group_id, original_key)] = channel
-                by_group_name[(group_id, name.casefold())] = channel
-                match_index[key].append(channel)
-                next_source[channel.id] = 0
-        if reference and not registered_name and not saved_name and channel.id in own_channels and channel.id not in customized_channels and channel.name != name:
-            target_name = (channel.group_id, name.casefold())
-            exact = by_group_name.get(target_name)
-            if exact is not None and exact.id != channel.id:
-                channel = exact
-            else:
-                previous_name = (channel.group_id, channel.name.casefold())
-                if by_group_name.get(previous_name) is channel:
-                    by_group_name.pop(previous_name)
-                channel.name = name
-                by_group_name[target_name] = channel
-                by_group[(channel.group_id, original_key)] = channel
-        if saved_name and channel.name == saved_name:
-            customized_channels.add(channel.id)
         stats[row["kind"]] += 1
-        delivery = (channel.id, url, catchup)
-        if (not catchup and url in manual[channel.id]) or delivery in desired_urls:
+        source_scope = source_scopes[channel.id]
+        delivery = (source_scope, url, catchup)
+        if (not catchup and url in manual[source_scope]) or delivery in desired_urls:
             continue
         desired_urls.add(delivery)
         if line is not None and line.key != row["key"]:
@@ -423,15 +398,16 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
             line.key = row["key"]
         if line is None:
             source = LiveSource(channel_id=channel.id, label="IPTV 组播" if row["kind"] == "multicast" else "IPTV 单播",
-                                url=url, sort_order=next_source[channel.id], enabled=True)
-            next_source[channel.id] += 1
+                                url=url, sort_order=next_source[source_scope], enabled=True)
+            next_source[source_scope] += 1
             line = IptvLiveLine(key=row["key"], source=source)
             session.add(line)
         source = line.source
         if source.channel_id != channel.id:
+            if source_scopes.get(source.channel_id) != source_scope:
+                source.sort_order = next_source[source_scope]
+                next_source[source_scope] += 1
             source.channel_id = channel.id
-            source.sort_order = next_source[channel.id]
-            next_source[channel.id] += 1
         if source.url.partition("?")[0] != url.partition("?")[0] or source.last_check_kind == "iptv_catalog":
             source.is_alive = None
             source.last_checked_at = None
@@ -452,11 +428,10 @@ async def sync_live(session, options: IptvOptions, token: str, lines: list[dict]
         LiveChannel.id.in_(own_channels), ~LiveChannel.sources.any(),
         LiveChannel.id.not_in(select(IptvLiveMerge.channel_id)),
     ))
-    await set_value(session, LAYOUT_KEY, layout)
+    if removed != known_removed:
+        await set_value(session, REMOVED_LINES_KEY, sorted(removed))
     if saved_names_setting and saved_names != saved_names_setting.value:
         await set_value(session, NAMES_KEY, saved_names)
-    from .channel_library import bind_catalogue, refresh_live_channels, sync_channel_groups
-
     await bind_catalogue(session, iptv_rows=lines)
     await sync_channel_groups(session)
     await refresh_live_channels(session)

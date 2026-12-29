@@ -52,6 +52,19 @@ async def library_group_index(session: AsyncSession, group_id: int | None) -> Ch
     return ChannelMatchIndex(channels)
 
 
+async def next_live_source_orders(session: AsyncSession, channels: list[LiveChannel]):
+    bindings = dict((await session.execute(
+        select(LiveChannelBinding.live_channel_id, LiveChannelBinding.channel_id)
+    )).all())
+    scopes = {channel.id: (channel.group_id, bindings.get(channel.id, -channel.id)) for channel in channels}
+    next_order: dict[tuple[int | None, int], int] = defaultdict(lambda: 1)
+    for channel in channels:
+        scope = scopes[channel.id]
+        last = max((source.sort_order for source in channel.sources), default=0)
+        next_order[scope] = max(next_order[scope], last + 1)
+    return scopes, next_order
+
+
 async def get_or_create_master(
     session: AsyncSession, index: ChannelMatchIndex, name: str, group: LiveGroup | None, *, normalize: bool = True,
 ) -> Channel:

@@ -60,11 +60,11 @@ class LiveChannelMergeTests(unittest.IsolatedAsyncioTestCase):
                 {'kind': 'rtsp', 'key': 'rtsp:4k', 'epg_id': '4k', 'name': '深圳卫视4K超高清', 'address': 'rtsp://example.test/4k-new',
                  'catchup': 'rtsp://example.test/4k-archive-new'},
             ]
-            # Disabling publication and changing the automatic group must not undo this explicit merge.
+            # Re-enabling publication into the selected group retains the merge within it.
             await sync_live(session, IptvOptions(), '', lines, 1)
             await session.commit()
             self.assertIsNotNone(await session.get(LiveChannel, target_id))
-            await sync_live(session, IptvOptions(rtsp_enabled=True, rtsp_merge=False, rtsp_group='另一个自动分组'), '', lines, 1)
+            await sync_live(session, IptvOptions(rtsp_enabled=True, rtsp_group=group.name), '', lines, 1)
             await session.commit()
             self.assertEqual((await session.scalars(select(LiveChannel.name))).all(), ['深圳卫视自用'])
             managed = await session.get(IptvLiveLine, 'rtsp:4k')
@@ -111,7 +111,7 @@ class LiveChannelMergeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(merged['item']['sources']), 1)
             self.assertIsNone(await session.get(IptvLiveLine, 'rtsp:4k'))
             self.assertEqual((await session.get(IptvLiveMerge, 'rtsp:4k')).channel_id, target_id)
-            await sync_live(session, IptvOptions(rtsp_enabled=True, rtsp_merge=False), '', [
+            await sync_live(session, IptvOptions(rtsp_enabled=True), '', [
                 {'kind': 'rtsp', 'key': 'rtsp:4k', 'epg_id': '4k', 'name': '深圳卫视4K', 'address': 'rtsp://example.test/new'},
             ], 1)
             await session.commit()
