@@ -184,9 +184,9 @@ https://example.test/old.ts
 """,
                 )
 
-            self.assertEqual(result["groups_created"], 1)
-            self.assertEqual(result["channels_created"], 2)
-            self.assertEqual(result["channels_merged"], 2)
+            self.assertEqual(result["groups_created"], 2)
+            self.assertEqual(result["channels_created"], 3)
+            self.assertEqual(result["channels_merged"], 1)
             self.assertEqual(result["sources_added"], 4)
             self.assertEqual(result["sources_duplicate"], 2)
             self.assertEqual(result["sources_failed"], 1)
@@ -195,7 +195,7 @@ https://example.test/old.ts
             groups = (
                 await session.execute(select(LiveGroup).order_by(LiveGroup.sort_order))
             ).scalars().all()
-            self.assertEqual([group.name for group in groups], ["央视频道", "卫视频道", "新分组"])
+            self.assertEqual([group.name for group in groups], ["央视频道", "卫视频道", "新分组", "卫视备用"])
 
             channels = (
                 await session.execute(
@@ -204,7 +204,9 @@ https://example.test/old.ts
             ).scalars().all()
             by_name = {channel.name: channel for channel in channels}
             self.assertEqual(len(by_name["CCTV1"].sources), 2)
-            self.assertEqual(len(by_name["湖南卫视"].sources), 2)
+            hunan_by_group = {channel.group_id: channel for channel in channels if channel.name == "湖南卫视"}
+            self.assertEqual(set(hunan_by_group), {group_sat.id, groups[-1].id})
+            self.assertEqual({line.url for line in hunan_by_group[groups[-1].id].sources}, {"https://example.test/hunan-new.ts"})
             self.assertEqual(len(by_name["CCTV2"].sources), 1)
             self.assertEqual(len(by_name["新频道"].sources), 1)
             self.assertNotIn("坏频道", by_name)

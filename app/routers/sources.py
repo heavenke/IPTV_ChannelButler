@@ -16,7 +16,6 @@ from ..official import OFFICIAL_SOURCES
 from ..schemas import CustomSourceCreate, SourcePatch
 from ..serializers import source_dict
 from ..services.seed import OFFICIAL_REMOVED, add_official_sources, source_is_listed
-from ..services.channel_library import reconcile_source_group_name, sync_channel_groups
 
 
 router = APIRouter(
@@ -116,8 +115,6 @@ async def add_official_catalogue(payload: OfficialSourcesSelection, session: Asy
     if keys - {definition["key"] for definition in OFFICIAL_SOURCES}:
         raise HTTPException(422, "所选节目源不在官方目录中")
     added = await add_official_sources(session, keys)
-    if "cntv_cbox" in added:
-        await sync_channel_groups(session)
     await session.commit()
     return {"added": added}
 
@@ -136,7 +133,6 @@ async def update_source(
     old_schedule = source.schedule_enabled
     old_interval = source.interval_minutes
     old_enabled = source.enabled
-    old_name = source.name
     if payload.name is not None:
         source.name = payload.name.strip() or source.name
     if payload.description is not None:
@@ -170,7 +166,6 @@ async def update_source(
     else:
         source.next_run_at = None
 
-    await reconcile_source_group_name(session, source, old_name)
     await session.commit()
     channel_counts, program_counts = await _source_counts(session)
     return {

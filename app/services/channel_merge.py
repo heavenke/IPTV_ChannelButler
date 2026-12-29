@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from sqlalchemy import func, select, text, update
 
 from ..channel_names import ChannelIdentity, channel_identity
-from .. import database
+
 from ..database import SessionLocal
-from ..models import Channel, ChannelSource, Program, Source
+from ..models import Channel, ChannelGroupMembership, ChannelSource, Program, Source
 
 
 @dataclass
@@ -32,8 +32,9 @@ class ChannelMeta:
 
 
 async def plan_merge(session) -> MergePlan:
+    live_channel_ids = select(ChannelGroupMembership.channel_id)
     channels = (
-        await session.execute(select(Channel).order_by(Channel.id))
+        await session.execute(select(Channel).where(Channel.id.not_in(live_channel_ids)).order_by(Channel.id))
     ).scalars().all()
     mapping_rows = (
         await session.execute(
@@ -221,20 +222,16 @@ async def merge_channel_duplicates(dry_run: bool = False) -> dict:
         }
 
     moved = updated = deleted = 0
-    postgres = database.engine.dialect.name == "postgresql"
     for canonical_id, duplicate_ids in plan.groups:
         async with SessionLocal() as session:
             canonical = await session.get(Channel, canonical_id)
-            if canonical is None:
+            if canonical is None or await session.get(ChannelGroupMembership, canonical_id) is not None:
                 continue
             for duplicate_id in duplicate_ids:
                 duplicate = await session.get(Channel, duplicate_id)
-                if duplicate is None:
+                if duplicate is None or await session.get(ChannelGroupMembership, duplicate_id) is not None:
                     continue
-                if postgres:
-                    m, u, d = await _merge_programs_postgres(session, canonical_id, duplicate_id)
-                else:
-                    m, u, d = await _merge_programs_orm(session, canonical_id, duplicate_id)
+                m, u, d = await merge_channel_programs(session, canonical_id, duplicate_id)
                 moved += m
                 updated += u
                 deleted += d
@@ -249,7 +246,9 @@ async def merge_channel_duplicates(dry_run: bool = False) -> dict:
 
     async with SessionLocal() as session:
         channels_after = int(
-            (await session.execute(select(func.count(Channel.id)))).scalar_one()
+            (await session.execute(select(func.count(Channel.id)).where(
+                Channel.id.not_in(select(ChannelGroupMembership.channel_id))
+            ))).scalar_one()
         )
         programs_after = int(
             (await session.execute(select(func.count(Program.id)))).scalar_one()

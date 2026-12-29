@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronUp, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
@@ -12,6 +12,8 @@ import type { LiveChannel, LiveChannelMergeTarget, LiveGroup, LiveSource } from 
 function invalidateLive(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ['live-groups'] })
   queryClient.invalidateQueries({ queryKey: ['live-channels'] })
+  queryClient.invalidateQueries({ queryKey: ['channel-library'] })
+  queryClient.invalidateQueries({ queryKey: ['channel-library-groups'] })
   queryClient.invalidateQueries({ queryKey: ['iptv-channel-catalogue'] })
   queryClient.invalidateQueries({ queryKey: ['dashboard'] })
   queryClient.invalidateQueries({ queryKey: ['settings'] })
@@ -560,23 +562,29 @@ export function ChannelEditorDialog({
 export function SourceEditorDialog({
   open,
   source,
+  groupId,
   onClose,
 }: {
   open: boolean
   source: LiveSource | null
+  groupId: number | null
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
   const [label, setLabel] = useState('')
   const [url, setUrl] = useState('')
   const [enabled, setEnabled] = useState(true)
+  const [group, setGroup] = useState<number | null>(groupId)
+  const groupOptions = useQuery({ queryKey: ['channel-library-groups'], queryFn: api.channelLibraryGroups, enabled: open })
+  const groupChanged = group !== groupId
 
   useEffect(() => {
     if (!open || !source) return
     setLabel(source.label || '')
     setUrl(source.url || '')
     setEnabled(source.enabled)
-  }, [open, source?.id])
+    setGroup(groupId)
+  }, [open, source?.id, groupId])
 
   const save = useMutation({
     mutationFn: async () => {
@@ -585,6 +593,7 @@ export function SourceEditorDialog({
         label: label.trim(),
         url: url.trim(),
         enabled,
+        ...(groupChanged ? { group_id: group } : {}),
       })
     },
     onSuccess: () => {
@@ -606,7 +615,6 @@ export function SourceEditorDialog({
       open={open}
       onClose={onClose}
       title="编辑直播线路"
-      description="保存前会重新检测直播源可用性；不可用时会拒绝保存。"
     >
       <form className="space-y-4" onSubmit={submit}>
         <div>
@@ -627,6 +635,16 @@ export function SourceEditorDialog({
             placeholder="可填写 HTTP、HTTPS 或 RTSP 地址"
           />
         </div>
+        <label className="block">
+          <span className="field-label">线路分组</span>
+          <select className="field" value={group ?? ''} disabled={groupOptions.isPending || groupOptions.isError}
+            onChange={(event) => setGroup(event.target.value ? Number(event.target.value) : null)}>
+            <option value="">未分组</option>
+            {(groupOptions.data?.items ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+          {groupOptions.isError && <span className="mt-1 block text-xs text-rose-200">分组加载失败</span>}
+          {groupChanged && <span className="mt-1 block text-xs text-white/60">将这条线路移到目标分组的同名频道。</span>}
+        </label>
         <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3">
           <div>
             <div className="text-sm text-white/85">启用线路</div>
@@ -640,7 +658,7 @@ export function SourceEditorDialog({
           </button>
           <button type="submit" className="btn-signal" disabled={save.isPending}>
             {save.isPending && <Spinner />}
-            检测并保存
+            {url.trim() === source?.url ? '保存' : '检测并保存'}
           </button>
         </div>
       </form>

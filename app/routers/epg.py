@@ -53,7 +53,7 @@ async def _build_xml(session: AsyncSession, request: Request) -> bytes:
         await session.execute(
             select(Channel)
             .where(Channel.programs.any())
-            .order_by(Channel.group_name, Channel.name)
+            .order_by(Channel.name, Channel.id)
         )
     ).scalars().all()
     for channel in channels:
@@ -66,7 +66,7 @@ async def _build_xml(session: AsyncSession, request: Request) -> bytes:
         await session.execute(
             select(Program, Channel)
             .join(Channel, Channel.id == Program.channel_id)
-            .order_by(Channel.group_name, Channel.name, Program.start_time)
+            .order_by(Channel.name, Channel.id, Program.start_time)
         )
     ).all()
     kept_ids = {

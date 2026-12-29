@@ -100,6 +100,7 @@ class LiveSourceCreate(BaseModel):
 
 
 class LiveSourcePatch(BaseModel):
+    group_id: int | None = Field(default=None, gt=0)
     label: str | None = Field(default=None, max_length=120)
     url: str | None = Field(default=None, min_length=8, max_length=4000)
     enabled: bool | None = None

@@ -15,12 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from ..config import channel_icon_dir, logo_upload_dir, rotate_session_secret
 from ..database import Base
 from ..models import Logo, Setting, Source, Task, User, UTCDateTime
-from .channel_library import bind_catalogue, refresh_live_channels, sync_channel_groups
+from .channel_library import bind_catalogue, migrate_epg_group_memberships, refresh_live_channels, sync_channel_groups
 from .iptv_collection import IPTV_PROVIDER, credentials, seal
 from .logo_service import MAX_LOGO_BYTES, sniff_image
 
 BACKUP_FORMAT = "iptv-channelbutler"
-BACKUP_VERSION = 3
+BACKUP_VERSION = 4
 CHANNEL_LIBRARY_TABLES = frozenset({'live_channel_bindings', 'iptv_channel_bindings', 'channel_aliases', 'channel_group_memberships'})
 IPTV_TABLES = frozenset({"iptv_live_channels", "iptv_live_groups", "iptv_live_lines", "iptv_live_merges"})
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
@@ -132,11 +132,13 @@ def _read_manifest(archive: ZipFile) -> tuple[tuple[Table, ...], set[str]]:
         raise BackupError("备份版本与当前系统不兼容。")
     version = manifest.get("version")
     tables = _tables()
+    if version in {1, 2, 3}:
+        tables = tuple(table for table in tables if table.name != "channel_library_orders")
     if version in {1, 2}:
         tables = tuple(table for table in tables if table.name not in CHANNEL_LIBRARY_TABLES)
     if version == 1:
         tables = tuple(table for table in tables if table.name not in IPTV_TABLES)
-    if version not in {1, 2, BACKUP_VERSION} or manifest.get("tables") != [table.name for table in tables]:
+    if version not in {1, 2, 3, BACKUP_VERSION} or manifest.get("tables") != [table.name for table in tables]:
         raise BackupError("备份版本与当前系统不兼容。")
     required = {"manifest.json", *(_entry(table) for table in tables)}
     if not required.issubset(names):
@@ -273,6 +275,7 @@ async def restore_backup(engine: AsyncEngine, path: Path) -> None:
                 async with AsyncSession(bind=conn, join_transaction_mode="rollback_only") as session:
                     await bind_catalogue(session)
                     await sync_channel_groups(session)
+                    await migrate_epg_group_memberships(session)
                     await refresh_live_channels(session)
                     await session.flush()
                 rotate_session_secret()

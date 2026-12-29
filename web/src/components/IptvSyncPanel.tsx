@@ -53,8 +53,8 @@ export function IptvSyncPanel({ settings }: { settings: IptvSettings }) {
                   </div>
                   <label className="block">
                     <span className="field-label">{options[`${kind}_merge`] ? '未匹配频道的目标分组' : '目标分组'}</span>
-                    <select className="field h-11" value={selected} onChange={(event) => update(`${kind}_group`, event.target.value)}>
-                      {!items.some((group) => group.name === selected) && <option value={selected}>{selected}</option>}
+                    <select className="field h-11" value={items.some((group) => group.name === selected) ? selected : ''} onChange={(event) => update(`${kind}_group`, event.target.value)}>
+                      <option value="">未分组</option>
                       {items.map((group) => <option key={group.id} value={group.name}>{group.name}</option>)}
                     </select>
                   </label>

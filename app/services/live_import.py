@@ -320,8 +320,6 @@ async def iter_import_events(
     next_group_order = max((group.sort_order for group in groups), default=0) + 1
     channels_by_group_name: dict[tuple[int | None, str], LiveChannel] = {}
     channels_by_group_key: dict[tuple[int | None, str], list[LiveChannel]] = defaultdict(list)
-    channels_by_name_global: dict[str, list[LiveChannel]] = defaultdict(list)
-    channels_by_key_global: dict[str, list[LiveChannel]] = defaultdict(list)
     source_urls_by_channel: dict[int, set[str]] = {}
     next_source_order: dict[int, int] = {}
     next_channel_order: dict[int | None, int] = {}
@@ -331,9 +329,6 @@ async def iter_import_events(
         key = _channel_key(channel.name)
         channels_by_group_name[(channel.group_id, lower_name)] = channel
         channels_by_group_key[(channel.group_id, key)].append(channel)
-        channels_by_name_global[lower_name].append(channel)
-        if key:
-            channels_by_key_global[key].append(channel)
         source_urls_by_channel[channel.id] = {
             source.url for source in channel.sources
         }
@@ -349,9 +344,12 @@ async def iter_import_events(
     )).all()
     for key, live_id in aliases:
         channel = by_id.get(live_id)
-        if channel is not None and channel not in channels_by_key_global[key]:
-            channels_by_key_global[key].append(channel)
-            channels_by_group_key[(channel.group_id, key)].append(channel)
+        if channel is not None:
+            stored_scope = key.split(":", 2) if key.startswith("live:") else None
+            if stored_scope and stored_scope[1] != str(channel.group_id or 0):
+                continue
+            alias = stored_scope[2] if stored_scope else key
+            channels_by_group_key[(channel.group_id, alias)].append(channel)
     for group in groups:
         next_channel_order[group.id] = (
             max(
@@ -427,13 +425,6 @@ async def iter_import_events(
             matches = channels_by_group_key.get((group_id, key))
             if matches:
                 return matches[0]
-        matches = channels_by_name_global.get(lower_name)
-        if matches:
-            return matches[0]
-        if key and key != "g:":
-            matches = channels_by_key_global.get(key)
-            if matches:
-                return matches[0]
         return None
 
     limiter = HostConcurrencyLimiter(
@@ -502,7 +493,7 @@ async def iter_import_events(
                         if entry.group
                         else None
                     )
-                    channel = find_channel(entry.name, target_group)
+                    channel = find_channel(entry.name, target_group) if target_group or not entry.group else None
                     action = "merged"
                     if channel is None:
                         group = target_group
@@ -525,9 +516,6 @@ async def iter_import_events(
                         created_channel_ids.add(channel.id)
                         channels_by_group_name[(group_id, entry.name.casefold())] = channel
                         channels_by_group_key[(group_id, key)].append(channel)
-                        channels_by_name_global[entry.name.casefold()].append(channel)
-                        if key:
-                            channels_by_key_global[key].append(channel)
                         source_urls_by_channel[channel.id] = set()
                         next_source_order[channel.id] = 1
                         action = "created"

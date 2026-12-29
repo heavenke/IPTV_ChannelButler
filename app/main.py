@@ -28,7 +28,7 @@ from .routers import (
     tasks,
 )
 from .services.scheduler import Scheduler
-from .services.channel_library import bind_catalogue, refresh_live_channels, sync_channel_groups
+from .services.channel_library import bind_catalogue, migrate_epg_group_memberships, refresh_live_channels, sync_channel_groups
 from .services.seed import setup_defaults, setup_initial_admin
 from .services.logo_service import ensure_preset_logos
 from .services.site_maintenance import MaintenanceMiddleware
@@ -63,6 +63,7 @@ async def lifespan(app: FastAPI):
             await ensure_preset_logos(session)
         await bind_catalogue(session)
         await sync_channel_groups(session)
+        await migrate_epg_group_memberships(session)
         await refresh_live_channels(session)
         await session.commit()
     await task_manager.reset_stale_tasks()

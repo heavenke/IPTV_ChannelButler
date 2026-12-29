@@ -13,7 +13,7 @@ from app.schemas import SourcePatch
 
 
 class SourceRenameCatalogTests(unittest.IsolatedAsyncioTestCase):
-    async def test_rename_updates_existing_channel_labels_without_changing_program_source(self):
+    async def test_rename_preserves_program_source_and_flat_channel_list(self):
         engine = create_async_engine("sqlite+aiosqlite://")
         self.addAsyncCleanup(engine.dispose)
         async with engine.begin() as connection:
@@ -44,24 +44,20 @@ class SourceRenameCatalogTests(unittest.IsolatedAsyncioTestCase):
             programs = await list_programs(
                 date_value="2026-12-23", channel_id=first.id, limit=80, offset=0, session=session,
             )
-            self.assertEqual(programs["items"][0]["channel_group_name"], "新名称")
+            self.assertNotIn("channel_group_name", programs["items"][0])
             self.assertEqual(programs["items"][0]["source_name"], "A")
 
             await update_source(4, SourcePatch(name="更新后的分组"), session=session)
             catalog = await list_channels(limit=500, offset=0, session=session)
-            self.assertEqual(
-                {item["xmltv_id"]: item["group_name"] for item in catalog["items"]},
-                {"custom_4_first": "更新后的分组", "custom_40_second": "A", "official_station": "官方分组"},
-            )
-            self.assertIn("更新后的分组", catalog["groups"])
-            filtered = await list_channels(group="更新后的分组", limit=500, offset=0, session=session)
-            self.assertEqual([item["id"] for item in filtered["items"]], [first.id])
+            self.assertEqual({item["id"] for item in catalog["items"]}, {first.id, second.id, official.id})
+            self.assertEqual(catalog["groups"], [])
+            self.assertTrue(all(not item["group_name"] for item in catalog["items"]))
 
             programs = await list_programs(
                 date_value="2026-12-23", channel_id=first.id, limit=80, offset=0, session=session,
             )
             item = programs["items"][0]
-            self.assertEqual(item["channel_group_name"], "更新后的分组")
+            self.assertNotIn("channel_group_name", item)
             self.assertEqual(item["source_name"], "A")
             self.assertEqual(item["xmltv_id"], "custom_4_first")
             self.assertEqual(first.group_name, "A")

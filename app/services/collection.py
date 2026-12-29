@@ -194,7 +194,7 @@ class CollectionService:
             source_row = await current_source(session)
             if source_row is None:
                 raise ValueError("节目源已被删除")
-            from .channel_library import catalog_index, sync_channel_groups
+            from .channel_library import catalog_index
 
             channel_index = await catalog_index(session)
             mappings = {
@@ -224,7 +224,6 @@ class CollectionService:
                     group_name,
                 )
                 mappings[external_id] = channel.id
-            await sync_channel_groups(session)
             await session.commit()
 
         await logger.log(
@@ -357,11 +356,7 @@ class CollectionService:
         channel_name: str,
         group_name: str,
     ) -> Channel:
-        from ..models import IptvChannelBinding
-
-        known = await session.get(IptvChannelBinding, external_id) if source.kind == "iptv" else None
-        channel = await session.get(Channel, known.channel_id) if known else None
-        channel = channel or channel_index.match(
+        channel = channel_index.match(
             channel_name,
             group_name,
             allow_base_fallback=source.kind == "custom",

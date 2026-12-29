@@ -26,7 +26,7 @@ from ..schemas import (
     LiveSourcePatch,
 )
 from ..serializers import iso, task_dict
-from ..services.channel_library import local_logo_id, master_for_live, move_master, rename_master, set_master_logo, sync_channel_groups
+from ..services.channel_library import get_or_create_master, library_group_index, local_logo_id, master_for_live, move_master, rename_master, set_master_logo, sync_channel_groups
 from ..services.iptv_collection import IPTV_SOURCE_KEY
 from ..services.live_health import apply_probe_result, check_source
 from ..services.live_import import (
@@ -826,7 +826,7 @@ async def create_source(
     master = None
     if payload.catalog_channel_id is not None:
         master = await session.get(Channel, payload.catalog_channel_id, with_for_update=True)
-        if master is None:
+        if master is None or await session.get(ChannelGroupMembership, master.id) is None:
             raise HTTPException(404, "频道不存在")
         channel = await session.scalar(
             select(LiveChannel).join(LiveChannelBinding)
@@ -893,9 +893,53 @@ async def patch_source(
     payload: LiveSourcePatch,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    source = await session.get(LiveSource, source_id)
+    edits_group = "group_id" in payload.model_fields_set
+    if edits_group:
+        await session.scalar(select(Source.id).where(Source.key == IPTV_SOURCE_KEY).with_for_update())
+    source = await session.get(LiveSource, source_id, with_for_update=edits_group)
     if source is None:
         raise HTTPException(status_code=404, detail="直播源不存在")
+    channel_id = source.channel_id
+    if edits_group:
+        origin = await session.get(LiveChannel, channel_id)
+        assert origin is not None
+        if payload.group_id != origin.group_id:
+            group = await session.get(LiveGroup, payload.group_id, with_for_update=True) if payload.group_id else None
+            if payload.group_id is not None and group is None:
+                raise HTTPException(404, "频道分组不存在")
+            original_master = await master_for_live(session, origin.id)
+            index = await library_group_index(session, payload.group_id)
+            master = await get_or_create_master(session, index, original_master.name, group, normalize=False)
+            if master.logo_url is None:
+                master.logo_url = original_master.logo_url
+            target = await session.scalar(
+                select(LiveChannel).join(LiveChannelBinding).where(LiveChannelBinding.channel_id == master.id)
+                .order_by(LiveChannel.enabled.desc(), LiveChannel.sort_order, LiveChannel.id).limit(1)
+            )
+            if target is None:
+                target = LiveChannel(name=master.name, group_id=payload.group_id, logo_id=local_logo_id(master.logo_url),
+                                     sort_order=await _next_channel_sort_order(session, payload.group_id), enabled=origin.enabled)
+                session.add(target)
+                await session.flush()
+                session.add(LiveChannelBinding(live_channel_id=target.id, channel_id=master.id))
+            channel_id = target.id
+            url = _validate_url(payload.url) if payload.url is not None else source.url
+            existing_url = await session.scalar(select(LiveSource.id).join(
+                LiveChannelBinding, LiveChannelBinding.live_channel_id == LiveSource.channel_id,
+            ).where(
+                LiveChannelBinding.channel_id == master.id, LiveSource.url == url,
+            ).limit(1))
+            if existing_url is not None:
+                raise HTTPException(409, "目标分组的同名频道已有相同线路")
+            source.sort_order = await _next_source_sort_order(session, channel_id)
+            source.channel_id = channel_id
+            managed = await session.scalar(select(IptvLiveLine).where(IptvLiveLine.live_source_id == source.id))
+            if managed is not None:
+                placement = await session.get(IptvLiveMerge, managed.key)
+                if placement is None:
+                    session.add(IptvLiveMerge(line_key=managed.key, channel_id=channel_id))
+                else:
+                    placement.channel_id = channel_id
     if payload.label is not None:
         source.label = payload.label.strip()
     if payload.enabled is not None:
@@ -908,7 +952,7 @@ async def patch_source(
             duplicate = (
                 await session.execute(
                     select(LiveSource.id).where(
-                        LiveSource.channel_id == source.channel_id,
+                        LiveSource.channel_id == channel_id,
                         LiveSource.url == url,
                         LiveSource.id != source.id,
                     )

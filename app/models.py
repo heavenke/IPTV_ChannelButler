@@ -352,3 +352,12 @@ class ChannelGroupMembership(Base):
 
     channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True)
     group_id: Mapped[int | None] = mapped_column(ForeignKey("live_groups.id", ondelete="SET NULL"), index=True)
+
+
+class ChannelLibraryOrder(Base):
+    __tablename__ = "channel_library_orders"
+
+    channel_id: Mapped[int] = mapped_column(
+        ForeignKey("channel_group_memberships.channel_id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)

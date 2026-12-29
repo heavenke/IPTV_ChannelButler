@@ -4,21 +4,16 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import String, and_, cast, func, literal, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.orm import selectinload
 
 from ..database import get_session
 from ..deps import require_user
-from ..channel_groups import (
-    build_smart_group_tree,
-    classify_channel,
-    group_payload,
-    matches_smart_group,
-)
 from ..collectors.base import is_placeholder_title
 from ..models import (
     Channel,
+    ChannelGroupMembership,
     ChannelSource,
     LiveChannel,
     LiveGroup,
@@ -58,15 +53,6 @@ async def _setting(session: AsyncSession, key: str, default):
     return default if row is None else row.value
 
 
-def _channel_display_groups():
-    origin = aliased(Source)
-    # The custom XMLTV ID records the source that created the channel.
-    prefix = literal("custom/_") + cast(origin.id, String) + literal("/_%")
-    match = and_(origin.kind == "custom", Channel.xmltv_id.like(prefix, escape="/"))
-    label = func.coalesce(origin.name, Channel.group_name).label("display_group")
-    return origin, match, label
-
-
 @router.get("/dashboard")
 async def dashboard(session: AsyncSession = Depends(get_session)) -> dict:
     now = datetime.now(timezone.utc)
@@ -86,7 +72,9 @@ async def dashboard(session: AsyncSession = Depends(get_session)) -> dict:
             )
         ).scalar_one()
     )
-    channel_total = int((await session.execute(select(func.count(Channel.id)))).scalar_one())
+    channel_total = int(await session.scalar(
+        select(func.count(Channel.id)).where(Channel.mappings.any() | Channel.programs.any())
+    ) or 0)
     program_total = int((await session.execute(select(func.count(Program.id)))).scalar_one())
     live_group_total = int((await session.execute(select(func.count(LiveGroup.id)))).scalar_one())
     live_channel_total = int((await session.execute(select(func.count(LiveChannel.id)))).scalar_one())
@@ -250,54 +238,26 @@ async def dashboard(session: AsyncSession = Depends(get_session)) -> dict:
 @router.get("/channels")
 async def list_channels(
     q: str | None = None,
-    group: str | None = None,
-    smart_group: str | None = None,
     source_id: int | None = None,
     with_programmes: bool = False,
     limit: int = Query(default=500, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    origin, origin_match, display_group = _channel_display_groups()
-    conditions = [Channel.programs.any()] if with_programmes else []
-    if q:
-        pattern = f"%{q.strip()}%"
-        conditions.append(or_(Channel.name.ilike(pattern), Channel.xmltv_id.ilike(pattern)))
-    if group:
-        conditions.append(display_group == group)
+    live = select(ChannelGroupMembership.channel_id).where(ChannelGroupMembership.channel_id == Channel.id).exists()
+    conditions = [~live]
+    if with_programmes:
+        conditions.append(Channel.programs.any())
+    if q and q.strip():
+        term = q.strip()
+        conditions.append(or_(Channel.name.icontains(term, autoescape=True), Channel.xmltv_id.icontains(term, autoescape=True)))
     if source_id:
         conditions.append(Channel.mappings.any(ChannelSource.source_id == source_id))
-
-    # Smart groups are derived from the channel name, so filtering happens
-    # after classification.  The channel/program rows themselves stay unique;
-    # a province satellite is the same row in both 卫视 and 省份.
-    channel_rows = (
-        await session.execute(
-            select(Channel, display_group)
-            .outerjoin(origin, origin_match)
-            .options(selectinload(Channel.mappings).selectinload(ChannelSource.source))
-            .where(*conditions)
-            .order_by(display_group, Channel.name)
-        )
-    ).all()
-    all_channels = [channel for channel, _ in channel_rows]
-    display_groups = {channel.id: label for channel, label in channel_rows}
-    group_map = {
-        channel.id: classify_channel(channel.name, channel.group_name)
-        for channel in all_channels
-    }
-    smart_group_tree = build_smart_group_tree(
-        [(channel.name, channel.group_name) for channel in all_channels]
-    )
-    total_all = len(all_channels)
-    if smart_group:
-        all_channels = [
-            channel
-            for channel in all_channels
-            if matches_smart_group(group_map[channel.id], smart_group)
-        ]
-    total = len(all_channels)
-    channels = all_channels[offset:offset + limit]
+    total = await session.scalar(select(func.count(Channel.id)).where(*conditions))
+    channels = (await session.scalars(
+        select(Channel).options(selectinload(Channel.mappings).selectinload(ChannelSource.source))
+        .where(*conditions).order_by(Channel.name, Channel.id).limit(limit).offset(offset)
+    )).all()
     ids = [channel.id for channel in channels]
     program_counts: dict[int, int] = {}
     if ids:
@@ -336,25 +296,19 @@ async def list_channels(
             program for program in candidates if not is_placeholder_title(program.title)
         ]
         current_programs = select_preferred_current(usable)
-    groups = (
-        await session.scalars(
-            select(display_group).select_from(Channel).outerjoin(origin, origin_match)
-            .distinct().order_by(display_group)
-        )
-    ).all()
     return {
         "total": total,
-        "total_all": total_all,
-        "groups": groups,
-        "smart_group_tree": smart_group_tree,
+        "total_all": total,
+        "groups": [],
+        "smart_group_tree": [],
         "items": [
             {
                 "id": channel.id,
                 "key": channel.key,
                 "xmltv_id": channel.xmltv_id,
                 "name": channel.name,
-                "group_name": display_groups[channel.id],
-                "smart_groups": group_payload(group_map[channel.id]),
+                "group_name": "",
+                "smart_groups": [],
                 "logo_url": channel.logo_url,
                 "is_shared": channel.is_shared,
                 "program_count": program_counts.get(channel.id, 0),
@@ -407,7 +361,7 @@ async def list_programs(
             .join(Channel, Channel.id == Program.channel_id)
             .join(Source, Source.id == Program.source_id)
             .where(*conditions)
-            .order_by(Program.start_time, Channel.group_name, Channel.name)
+            .order_by(Program.start_time, Channel.name, Channel.id)
         )
     ).all()
     programs = [program for program, _, _ in all_rows]
@@ -422,18 +376,6 @@ async def list_programs(
     ]
     total = len(rows)
     page = rows[offset : offset + limit]
-    display_groups = {}
-    if page:
-        origin, origin_match, display_group = _channel_display_groups()
-        display_groups = dict(
-            (
-                await session.execute(
-                    select(Channel.id, display_group)
-                    .outerjoin(origin, origin_match)
-                    .where(Channel.id.in_({channel.id for _, channel, _ in page}))
-                )
-            ).all()
-        )
     return {
         "total": total,
         "date": day.isoformat(),
@@ -442,8 +384,7 @@ async def list_programs(
                 "id": program.id,
                 "channel_id": channel.id,
                 "channel_name": channel.name,
-                "channel_group_name": display_groups.get(channel.id, channel.group_name),
-                "xmltv_id": channel.xmltv_id,
+                    "xmltv_id": channel.xmltv_id,
                 "title": program.title,
                 "description": program.description,
                 "start_time": iso(program.start_time),

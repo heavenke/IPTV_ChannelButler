@@ -192,7 +192,6 @@ export interface Program {
   id: number
   channel_id: number
   channel_name: string
-  channel_group_name: string
   xmltv_id: string
   title: string
   description: string | null

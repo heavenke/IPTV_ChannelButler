@@ -2,7 +2,7 @@ name: iptv-channelbutler
 
 services:
   app:
-    image: ${CHANNELBUTLER_IMAGE:-iptv-channelbutler:2.1.2}
+    image: ${CHANNELBUTLER_IMAGE:-iptv-channelbutler:2.1.3}
     build:
       context: .
       args:

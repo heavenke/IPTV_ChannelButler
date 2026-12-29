@@ -236,9 +236,6 @@ export function ProgramsPage() {
                       <td className="px-4 py-3.5">
                         <div className="min-w-0">
                           <div className="truncate text-xs text-white/83">{program.channel_name}</div>
-                          <div className="mt-0.5 truncate text-xs text-white/36">
-                            {program.channel_group_name || program.xmltv_id}
-                          </div>
                         </div>
                       </td>
                       <td className="max-w-[520px] px-4 py-3.5">

@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FolderCog, Pencil, Plus, Search, Trash2, Tv } from 'lucide-react'
-import { useDeferredValue, useState, type FormEvent } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FolderCog, GripVertical, Pencil, Plus, Search, Trash2, Tv } from 'lucide-react'
+import { useDeferredValue, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
+import { clsx } from 'clsx'
+import { allowDragOver, readDragId, writeDragId } from '../lib/drag'
 import { LogoPicker } from '../components/LogoPicker'
 import { ConfirmDialog, EmptyState, Modal, PageHeader, Panel, Skeleton, Spinner } from '../components/ui'
 import { api, CatalogChannelNameConflict } from '../lib/api'
@@ -18,6 +20,11 @@ export function ChannelLibraryPage() {
   const [groupManager, setGroupManager] = useState(false)
   const [remove, setRemove] = useState<CatalogChannel | null>(null)
   const query = useDeferredValue(search.trim())
+  const dragId = useRef<number | null>(null)
+  const [drop, setDrop] = useState<{ id: number; placement: 'before' | 'after' } | null>(null)
+  const sorting = group !== ''
+  const pageSize = sorting ? 5000 : PAGE_SIZE
+  const groupId = sorting && group !== 'ungrouped' ? Number(group) : null
 
   const catalogue = useQuery({
     queryKey: ['channel-library', query, group, page],
@@ -25,19 +32,36 @@ export function ChannelLibraryPage() {
       q: query || undefined,
       group_id: group && group !== 'ungrouped' ? Number(group) : undefined,
       ungrouped: group === 'ungrouped',
-      limit: PAGE_SIZE,
-      offset: (page - 1) * PAGE_SIZE,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
     }),
   })
   const groups = useQuery({ queryKey: ['channel-library-groups'], queryFn: api.channelLibraryGroups })
   const items = catalogue.data?.items ?? []
   const total = catalogue.data?.total ?? 0
-  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const lastPage = Math.max(1, Math.ceil(total / pageSize))
 
   function refresh() {
     for (const key of ['channel-library', 'channel-library-groups', 'live-channels', 'live-groups', 'channels', 'programs', 'dashboard']) {
       void client.invalidateQueries({ queryKey: [key] })
     }
+  }
+
+  const reorder = useMutation({
+    mutationFn: api.reorderCatalogChannel,
+    onSuccess: refresh,
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  function move(channel: number, anchor: number, placement: 'before' | 'after') {
+    if (sorting && !reorder.isPending && channel !== anchor) {
+      reorder.mutate({ group_id: groupId, channel_id: channel, anchor_id: anchor, placement })
+    }
+  }
+
+  function finishDrag() {
+    dragId.current = null
+    setDrop(null)
   }
 
   const removeChannel = useMutation({
@@ -74,8 +98,35 @@ export function ChannelLibraryPage() {
           <EmptyState icon={<Tv size={18} />} title="没有匹配的频道" />
         ) : (
           <ul className="divide-y divide-white/[0.06]">
-            {items.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+            {items.map((item, index) => (
+              <li key={item.id}
+                onDragOver={(event) => {
+                  if (!sorting || reorder.isPending || dragId.current === null || dragId.current === item.id) return
+                  allowDragOver(event)
+                  const row = event.currentTarget.getBoundingClientRect()
+                  setDrop({ id: item.id, placement: event.clientY < row.top + row.height / 2 ? 'before' : 'after' })
+                }}
+                onDrop={(event) => {
+                  if (dragId.current === null) return
+                  event.preventDefault()
+                  const source = readDragId(event, dragId.current)
+                  const row = event.currentTarget.getBoundingClientRect()
+                  if (source !== null) move(source, item.id, event.clientY < row.top + row.height / 2 ? 'before' : 'after')
+                  finishDrag()
+                }}
+                className={clsx('relative flex flex-wrap items-center justify-between gap-2 px-4 py-3',
+                  drop?.id === item.id && (drop.placement === 'before'
+                    ? 'before:absolute before:inset-x-4 before:top-0 before:h-0.5 before:bg-signal-cyan'
+                    : 'after:absolute after:inset-x-4 after:bottom-0 after:h-0.5 after:bg-signal-cyan'))}>
+                {sorting && <span className="inline-flex shrink-0 cursor-grab touch-none p-2 text-white/55 active:cursor-grabbing"
+                  draggable={!reorder.isPending} title="拖动调整分发顺序"
+                  onDragStart={(event) => {
+                    dragId.current = item.id
+                    writeDragId(event, item.id)
+                  }}
+                  onDragEnd={finishDrag}>
+                  <GripVertical size={16} aria-hidden="true" />
+                </span>}
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg border border-white/10 bg-white/5 text-white/60">
                     {item.logo_id ? <img className="h-full w-full object-contain p-1" src={item.logo_image_url ?? '/api/logo/id/' + item.logo_id} alt="" loading="lazy" /> : <Tv size={16} aria-hidden="true" />}
@@ -86,6 +137,12 @@ export function ChannelLibraryPage() {
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                  {sorting && <>
+                    <button className="icon-btn" type="button" aria-label={'上移频道 ' + item.name} disabled={!index || reorder.isPending}
+                      onClick={() => move(item.id, items[index - 1].id, 'before')}><ChevronUp size={15} /></button>
+                    <button className="icon-btn" type="button" aria-label={'下移频道 ' + item.name} disabled={index >= items.length - 1 || reorder.isPending}
+                      onClick={() => move(item.id, items[index + 1].id, 'after')}><ChevronDown size={15} /></button>
+                  </>}
                   <button className="btn-ghost" type="button" aria-label={'编辑频道 ' + item.name} onClick={() => setEditor(item)}><Pencil size={14} />编辑</button>
                   <button className="icon-btn hover:text-rose-200" type="button" aria-label={'删除频道 ' + item.name} onClick={() => setRemove(item)}><Trash2 size={14} /></button>
                 </div>
@@ -100,6 +157,7 @@ export function ChannelLibraryPage() {
             <button type="button" className="icon-btn" aria-label="下一页" disabled={page >= lastPage} onClick={() => setPage(page + 1)}><ChevronRight size={15} /></button>
           </div>
           <span>共 {total} 个频道</span>
+          {sorting && <span>拖动频道可调整分发顺序</span>}
         </div>}
       </Panel>
       {editor !== undefined && <ChannelForm channel={editor} groups={groups.data?.items ?? []} onClose={() => setEditor(undefined)}
@@ -201,7 +259,7 @@ function GroupForm({ groups, onClose, onChange }: {
   }
 
   return (
-    <Modal open onClose={onClose} title="分组管理" width="max-w-xl" description="分组供全站频道共用。">
+    <Modal open onClose={onClose} title="分组管理" width="max-w-xl" description="分组供 IPTV 直播和 IPTV 采集使用。">
       <form className="mb-3 flex gap-2" onSubmit={(event: FormEvent) => { event.preventDefault(); if (name.trim()) action.mutate('save') }}>
         <input className="field" aria-label="分组名称" maxLength={160} placeholder="分组名称" value={name} onChange={(event) => setName(event.target.value)} required />
         <button className="btn-signal shrink-0" type="submit" disabled={!name.trim() || action.isPending}>{editing === null ? '新增分组' : '保存名称'}</button>

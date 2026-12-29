@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.1.3"
 
 
 class Settings(BaseSettings):

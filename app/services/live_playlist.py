@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ..models import Channel, LiveChannel, LiveChannelBinding, LiveGroup, LiveSource
+from ..models import Channel, ChannelLibraryOrder, LiveChannel, LiveChannelBinding, LiveGroup, LiveSource
 from .channel_library import absolute_logo, Setting
 
 
@@ -50,6 +50,7 @@ def _playlist_channels(
     *,
     only_alive: bool,
     group_id: int | None = None,
+    order: dict[int, int],
 ) -> list[tuple[LiveChannel, LiveGroup | None, list[LiveSource]]]:
     selected: list[tuple[LiveChannel, LiveGroup | None, list[LiveSource]]] = []
     for channel in channels:
@@ -67,9 +68,8 @@ def _playlist_channels(
 
     def sort_key(item: tuple[LiveChannel, LiveGroup | None, list[LiveSource]]):
         channel, group, _ = item
-        if group is None:
-            return (1, 0, 0, channel.sort_order, channel.id)
-        return (0, group.sort_order, group.id, channel.sort_order, channel.id)
+        rank = (channel.id not in order, order.get(channel.id, channel.sort_order), channel.sort_order, channel.id)
+        return (0, group.sort_order, group.id, *rank) if group else (1, 0, 0, *rank)
 
     selected.sort(key=sort_key)
     return selected
@@ -87,21 +87,27 @@ class CatalogEntry(NamedTuple):
     name: str
     xmltv_id: str
     logo_url: str | None
-    has_programs: bool
 
 
 async def _catalog_entries(session: AsyncSession, selected) -> dict[int, CatalogEntry]:
     if not selected:
         return {}
     return {
-        live_id: CatalogEntry(channel_id, name, xmltv_id, logo, has_programs)
-        for live_id, channel_id, name, xmltv_id, logo, has_programs in (await session.execute(
+        live_id: CatalogEntry(channel_id, name, xmltv_id, logo)
+        for live_id, channel_id, name, xmltv_id, logo in (await session.execute(
             select(LiveChannelBinding.live_channel_id, Channel.id, Channel.name, Channel.xmltv_id,
-                   Channel.logo_url, Channel.programs.any())
+                   Channel.logo_url)
             .join(Channel, Channel.id == LiveChannelBinding.channel_id)
             .where(LiveChannelBinding.live_channel_id.in_([channel.id for channel, _, _ in selected]))
         )).all()
     }
+
+
+async def _library_order(session: AsyncSession) -> dict[int, int]:
+    return dict((await session.execute(
+        select(LiveChannelBinding.live_channel_id, ChannelLibraryOrder.position)
+        .join(ChannelLibraryOrder, ChannelLibraryOrder.channel_id == LiveChannelBinding.channel_id)
+    )).all())
 
 
 async def build_txt(
@@ -115,7 +121,7 @@ async def build_txt(
         return ""
     channels = await _load_channels(session)
     selected = _playlist_channels(
-        channels, only_alive=only_alive, group_id=group_id
+        channels, only_alive=only_alive, group_id=group_id, order=await _library_order(session)
     )
     catalogue = await _catalog_entries(session, selected)
     seen: set[tuple[int, int | None, str]] = set()
@@ -153,15 +159,11 @@ async def build_m3u(
         return "#EXTM3U\n"
     channels = await _load_channels(session)
     selected = _playlist_channels(
-        channels, only_alive=only_alive, group_id=group_id
+        channels, only_alive=only_alive, group_id=group_id, order=await _library_order(session)
     )
     base = base_url.rstrip("/")
     catalogue = await _catalog_entries(session, selected)
-    uses_epg = any(entry.has_programs for entry in catalogue.values()) or any(
-        channel.id not in catalogue and source.iptv_line and source.iptv_line.epg_xmltv_id
-        for channel, _, sources in selected for source in sources
-    )
-    lines = [f'#EXTM3U x-tvg-url="{_attr(base)}/api/epg/xmltv.xml"' if uses_epg else "#EXTM3U"]
+    lines = ["#EXTM3U"]
     seen: set[tuple[int, int | None, str, str | None]] = set()
     for channel, group, sources in selected:
         group_title = group.name if group is not None else "未分组"
@@ -180,11 +182,7 @@ async def build_m3u(
             if key in seen:
                 continue
             seen.add(key)
-            tvg_id = f"live-{channel.id}"
-            if master and master.has_programs:
-                tvg_id = master.xmltv_id
-            elif not master and iptv and iptv.epg_xmltv_id:
-                tvg_id = iptv.epg_xmltv_id
+            tvg_id = master.xmltv_id if master else f"live-{channel.id}"
             catchup = f' catchup="default" catchup-source="{_attr(catchup_url)}"' if catchup_url else ""
             lines.append(
                 f'#EXTINF:-1 tvg-id="{_attr(tvg_id)}" '

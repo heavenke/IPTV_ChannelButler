@@ -757,6 +757,7 @@ export default function LivePage() {
         <SourceEditorDialog
           open={sourceDialogOpen}
           source={editingSource}
+          groupId={records?.find((channel) => channel.id === editingSource.channel_id)?.group_id ?? null}
           onClose={() => {
             setSourceDialogOpen(false)
             setEditingSource(null)

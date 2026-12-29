@@ -137,7 +137,7 @@ class SiteBackupTests(unittest.IsolatedAsyncioTestCase):
         with ZipFile(current) as origin, ZipFile(legacy, "w") as output:
             manifest = json.loads(origin.read("manifest.json"))
             manifest["version"] = 1
-            excluded = site_backup.IPTV_TABLES | site_backup.CHANNEL_LIBRARY_TABLES
+            excluded = site_backup.IPTV_TABLES | site_backup.CHANNEL_LIBRARY_TABLES | {"channel_library_orders"}
             manifest["tables"] = [name for name in manifest["tables"] if name not in excluded]
             output.writestr("manifest.json", json.dumps(manifest))
             for entry in origin.namelist():

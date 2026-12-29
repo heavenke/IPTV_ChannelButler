@@ -156,7 +156,7 @@ class CatalogueAdministrationTests(IsolatedAsyncioTestCase):
                                        "rtsp:71": "rtsp://media.example.test/live"})
             self.assertEqual((await session.get(IptvLiveLine, "rtsp:71")).catchup_url, "rtsp://media.example.test/replay")
 
-    async def test_rename_custom_source_moves_only_its_derived_group_to_existing_name(self):
+    async def test_rename_custom_source_leaves_legacy_group_membership_for_migration(self):
         async with self.sessions() as session:
             source = Source(key="custom_admin_fixture", kind="custom", provider="xmltv", name="旧源名")
             old_group = LiveGroup(name="旧源名")
@@ -176,10 +176,10 @@ class CatalogueAdministrationTests(IsolatedAsyncioTestCase):
             removed_id = old_group.id
 
             await update_source(source.id, SourcePatch(name="新源名"), session)
-            self.assertIsNone(await session.get(LiveGroup, removed_id))
-            self.assertEqual(auto.group_name, "新源名")
+            self.assertIsNotNone(await session.get(LiveGroup, removed_id))
+            self.assertEqual(auto.group_name, "旧源名")
             moved = await session.get(ChannelGroupMembership, auto.id)
-            self.assertEqual(moved.group_id, new_group.id)
+            self.assertEqual(moved.group_id, removed_id)
             unchanged = await session.get(ChannelGroupMembership, manual.id)
             self.assertEqual(unchanged.group_id, manual_group.id)
             self.assertEqual(manual.group_name, "手工分组")

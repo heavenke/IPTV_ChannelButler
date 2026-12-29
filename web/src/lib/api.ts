@@ -204,6 +204,8 @@ export const api = {
     return request<{ total: number; items: CatalogChannel[] }>('/api/channel-library?' + search.toString())
   },
   channelLibraryGroups: () => request<{ items: CatalogGroup[] }>('/api/channel-library/groups'),
+  reorderCatalogChannel: (payload: { group_id: number | null; channel_id: number; anchor_id: number; placement: 'before' | 'after' }) =>
+    request<{ ok: boolean }>('/api/channel-library/reorder', json('POST', payload)),
   createCatalogChannel: (payload: { name: string; group_id: number | null; logo_id?: number | null }) =>
     request<{ id: number }>('/api/channel-library', json('POST', payload)),
   updateCatalogChannel: (id: number, payload: { name: string; group_id: number | null; logo_id?: number | null; merge_target_id?: number }) =>
@@ -298,7 +300,7 @@ export const api = {
     ),
   updateLiveSource: (
     id: number,
-    payload: { label?: string; url?: string; enabled?: boolean; sort_order?: number },
+    payload: { label?: string; url?: string; enabled?: boolean; sort_order?: number; group_id?: number | null },
   ) =>
     request<{ item: LiveSource }>(`/api/live/sources/${id}`, json('PATCH', payload)),
   deleteLiveSource: (id: number) =>
