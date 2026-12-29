@@ -10,29 +10,27 @@ import {
   Tv,
   X,
 } from 'lucide-react'
-import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
+import { ProgramChannelSelect } from '../components/ProgramChannelSelect'
 import { EmptyState, PageHeader, Panel, Skeleton } from '../components/ui'
 import { api } from '../lib/api'
 import { epgPages } from '../lib/navigation'
 import { channelLibraryPath } from '../lib/channelLibraryRoutes'
 import { clockTime, localDateInput, shiftDate } from '../lib/format'
+import type { Channel } from '../lib/types'
 
 const PAGE_SIZE = 80
 
 export function ProgramsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [date, setDate] = useState(localDateInput())
-  const [channelId, setChannelId] = useState(searchParams.get('channel') || '')
+  const channelId = searchParams.get('channel') || ''
+  const [chosenChannel, setChosenChannel] = useState<Pick<Channel, 'id' | 'name'> | null>(null)
   const [search, setSearch] = useState('')
   const [offset, setOffset] = useState(0)
   const deferredSearch = useDeferredValue(search)
-
-  useEffect(() => {
-    const channel = searchParams.get('channel')
-    if (channel) setChannelId(channel)
-  }, [searchParams])
 
   const channels = useQuery({ queryKey: ['channels', 'all'], queryFn: () => api.channels({ limit: 2000, with_programmes: true }) })
   const programs = useQuery({
@@ -51,9 +49,11 @@ export function ProgramsPage() {
     () => new Map((channels.data?.items || []).map((channel) => [channel.id, channel])),
     [channels.data],
   )
-  const activeChannel = channelId ? channelLookup.get(Number(channelId)) : null
   const total = programs.data?.total || 0
   const items = programs.data?.items || []
+  const activeChannel = channelId
+    ? channelLookup.get(Number(channelId))?.name ?? (chosenChannel?.id === Number(channelId) ? chosenChannel.name : items[0]?.channel_name)
+    : undefined
   const page = Math.floor(offset / PAGE_SIZE) + 1
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const today = localDateInput()
@@ -62,8 +62,9 @@ export function ProgramsPage() {
     setDate(next)
     setOffset(0)
   }
-  const changeChannel = (value: string) => {
-    setChannelId(value)
+  const changeChannel = (channel: Pick<Channel, 'id' | 'name'> | null) => {
+    const value = channel ? String(channel.id) : ''
+    setChosenChannel(channel)
     setOffset(0)
     if (value) setSearchParams({ channel: value }, { replace: true })
     else setSearchParams({}, { replace: true })
@@ -71,10 +72,8 @@ export function ProgramsPage() {
 
   const resetFilters = () => {
     setDate(today)
-    setChannelId('')
     setSearch('')
-    setOffset(0)
-    setSearchParams({}, { replace: true })
+    changeChannel(null)
   }
   const hasFilters = Boolean(channelId || search) || date !== today
 
@@ -91,7 +90,7 @@ export function ProgramsPage() {
         </>}
       />
 
-      <Panel className="overflow-hidden">
+      <Panel>
         <div className="flex flex-col gap-4 border-b border-white/[0.06] p-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-2">
             <button type="button" className="icon-btn" onClick={() => changeDate(shiftDate(date, -1))} aria-label="前一天">
@@ -131,18 +130,15 @@ export function ProgramsPage() {
                 placeholder="搜索节目名称…"
               />
             </div>
-            <select
-              className="field w-[180px] text-xs"
+            <ProgramChannelSelect
+              channels={channels.data?.items ?? []}
+              total={channels.data?.total ?? 0}
+              loading={channels.isLoading}
+              failed={channels.isError}
               value={channelId}
-              onChange={(event) => changeChannel(event.target.value)}
-            >
-              <option value="" className="bg-ink-850">全部频道</option>
-              {(channels.data?.items || []).map((channel) => (
-                <option key={channel.id} value={channel.id} className="bg-ink-850">
-                  {channel.name}
-                </option>
-              ))}
-            </select>
+              label={activeChannel ?? (channelId ? '已选频道' : '全部频道')}
+              onChange={changeChannel}
+            />
             {hasFilters && (
               <button type="button" className="btn-ghost" onClick={resetFilters}>
                 <X className="h-3.5 w-3.5" />
@@ -161,7 +157,7 @@ export function ProgramsPage() {
                 <span className="text-white/28">·</span>
                 <span className="flex items-center gap-1 text-white/72">
                   <Tv className="h-3 w-3" />
-                  {activeChannel.name}
+                  {activeChannel}
                 </span>
               </>
             )}
