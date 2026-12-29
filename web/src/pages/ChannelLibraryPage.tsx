@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FolderCog, GripVertical, Pencil, Plus, Search, Trash2, Tv } from 'lucide-react'
-import { useDeferredValue, useRef, useState, type FormEvent } from 'react'
+import { useDeferredValue, useEffect, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { clsx } from 'clsx'
 import { allowDragOver, readDragId, writeDragId } from '../lib/drag'
@@ -10,6 +10,7 @@ import { api, CatalogChannelNameConflict } from '../lib/api'
 import type { CatalogChannel, CatalogGroup } from '../lib/types'
 
 const PAGE_SIZE = 24
+const libraryQueries = ['channel-library', 'channel-library-groups', 'live-channels', 'live-groups', 'channels', 'programs', 'dashboard']
 
 export function ChannelLibraryPage() {
   const client = useQueryClient()
@@ -25,9 +26,10 @@ export function ChannelLibraryPage() {
   const sorting = group !== ''
   const pageSize = sorting ? 5000 : PAGE_SIZE
   const groupId = sorting && group !== 'ungrouped' ? Number(group) : null
+  const catalogueKey = ['channel-library', query, group, page] as const
 
   const catalogue = useQuery({
-    queryKey: ['channel-library', query, group, page],
+    queryKey: catalogueKey,
     queryFn: () => api.channelLibrary({
       q: query || undefined,
       group_id: group && group !== 'ungrouped' ? Number(group) : undefined,
@@ -41,9 +43,40 @@ export function ChannelLibraryPage() {
   const total = catalogue.data?.total ?? 0
   const lastPage = Math.max(1, Math.ceil(total / pageSize))
 
+  useEffect(() => {
+    if (catalogue.data && page > lastPage) setPage(lastPage)
+  }, [catalogue.data, lastPage, page])
+
   function refresh() {
-    const keys = ['channel-library', 'channel-library-groups', 'live-channels', 'live-groups', 'channels', 'programs', 'dashboard']
-    return Promise.all(keys.map((key) => client.invalidateQueries({ queryKey: [key] })))
+    return Promise.all(libraryQueries.map((key) => client.invalidateQueries({ queryKey: [key] })))
+  }
+
+  async function channelSaved(item?: CatalogChannel) {
+    if (!editor || !item) {
+      setEditor(undefined)
+      setPage(1)
+      void refresh()
+      return
+    }
+
+    const membershipChanged = editor.id !== item.id || editor.group_id !== item.group_id
+    const mayLeaveSearch = query && editor.name !== item.name && !item.name.toLowerCase().includes(query.toLowerCase())
+    const refreshPage = membershipChanged || mayLeaveSearch
+    if (!refreshPage) await client.cancelQueries({ queryKey: catalogueKey, exact: true })
+    for (const key of libraryQueries) {
+      const refetchType = membershipChanged && key === 'channel-library-groups' ? 'active' : 'none'
+      void client.invalidateQueries({ queryKey: [key], refetchType })
+    }
+    if (refreshPage) {
+      // The membership or pagination can change after a move, merge, or a rename out of the search results.
+      void catalogue.refetch()
+    } else {
+      client.setQueryData<Awaited<ReturnType<typeof api.channelLibrary>>>(catalogueKey, (current) => current && ({
+        ...current,
+        items: current.items.map((row) => row.id === item.id ? item : row),
+      }))
+    }
+    setEditor(undefined)
   }
 
   const reorder = useMutation({
@@ -160,7 +193,7 @@ export function ChannelLibraryPage() {
         </div>}
       </Panel>
       {editor !== undefined && <ChannelForm channel={editor} groups={groups.data?.items ?? []} onClose={() => setEditor(undefined)}
-        onSaved={() => { refresh(); setPage(1); setEditor(undefined) }} />}
+        onSaved={channelSaved} />}
       {groupManager && <GroupForm groups={groups.data?.items ?? []} onClose={() => setGroupManager(false)}
         onReorder={refresh} onChange={() => { setGroup(''); setPage(1); return refresh() }} />}
       <ConfirmDialog open={Boolean(remove)} title="删除频道" description={'确认删除「' + (remove?.name ?? '') + '」？'}
@@ -174,22 +207,24 @@ function ChannelForm({ channel, groups, onClose, onSaved }: {
   channel: CatalogChannel | null
   groups: CatalogGroup[]
   onClose: () => void
-  onSaved: () => void
+  onSaved: (item?: CatalogChannel) => Promise<void>
 }) {
   const [name, setName] = useState(channel?.name ?? '')
   const [groupId, setGroupId] = useState(channel?.group_id ?? null)
   const [logo, setLogo] = useState(channel?.logo_id ?? null)
   const [mergeTarget, setMergeTarget] = useState<CatalogChannelNameConflict['target'] | null>(null)
   const save = useMutation({
-    mutationFn: (targetId?: number) => {
+    mutationFn: async (targetId?: number) => {
       const payload = { name: name.trim(), group_id: groupId, ...(channel && logo === channel.logo_id ? {} : { logo_id: logo }) }
-      return channel
-        ? api.updateCatalogChannel(channel.id, { ...payload, merge_target_id: targetId })
-        : api.createCatalogChannel(payload)
+      if (channel) {
+        const result = await api.updateCatalogChannel(channel.id, { ...payload, merge_target_id: targetId })
+        return result.item
+      }
+      await api.createCatalogChannel(payload)
     },
-    onSuccess: (_result, targetId) => {
+    onSuccess: (item, targetId) => {
       toast.success(targetId === undefined ? '频道已保存' : '频道已合并')
-      onSaved()
+      return onSaved(item)
     },
     onError: (error: Error) => {
       if (error instanceof CatalogChannelNameConflict) setMergeTarget(error.target)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,11 +44,34 @@ async def _lookups(session: AsyncSession, payload: ChannelFields) -> tuple[LiveG
     return group, logo
 
 
+def _library_rows():
+    return (
+        select(Channel, LiveGroup, Logo.updated_at).select_from(Channel).join(ChannelGroupMembership)
+        .outerjoin(LiveGroup, LiveGroup.id == ChannelGroupMembership.group_id)
+        .outerjoin(Logo, Channel.logo_url == literal("/api/logo/id/") + cast(Logo.id, String))
+    )
+
+
+def _library_item(channel: Channel, group: LiveGroup | None, logo_updated: datetime | None) -> dict:
+    return {
+        "id": channel.id, "name": channel.name, "logo_url": channel.logo_url,
+        "logo_id": local_logo_id(channel.logo_url),
+        "logo_image_url": f"{channel.logo_url}?v={int(logo_updated.timestamp() * 1000000)}" if logo_updated else None,
+        "group_id": group.id if group else None, "group_name": group.name if group else None,
+    }
+
+
+async def _save_updated_channel(session: AsyncSession, channel_id: int) -> dict:
+    await recompute_live_status(session)
+    item = _library_item(*(await session.execute(_library_rows().where(Channel.id == channel_id))).one())
+    await session.commit()
+    return {"id": channel_id, "item": item}
+
+
 @router.get("")
 async def list_library(q: str = "", group_id: int | None = None, ungrouped: bool = False,
                        limit: int = Query(60, ge=1, le=5000), offset: int = Query(0, ge=0),
                        session: AsyncSession = Depends(get_session)) -> dict:
-    joins = (ChannelGroupMembership, ChannelGroupMembership.channel_id == Channel.id)
     conditions = []
     if group_id is not None:
         conditions.append(ChannelGroupMembership.group_id == group_id)
@@ -56,21 +80,12 @@ async def list_library(q: str = "", group_id: int | None = None, ungrouped: bool
     if q.strip():
         term = q.strip()
         conditions.append(or_(Channel.name.icontains(term, autoescape=True), Channel.xmltv_id.icontains(term, autoescape=True)))
-    total = await session.scalar(select(func.count(Channel.id)).join(*joins).where(*conditions))
+    total = await session.scalar(select(func.count(Channel.id)).join(ChannelGroupMembership).where(*conditions))
     rows = (await session.execute(
-        select(Channel, LiveGroup, Logo.updated_at).select_from(Channel).join(*joins)
-        .outerjoin(LiveGroup, LiveGroup.id == ChannelGroupMembership.group_id)
-        .outerjoin(ChannelLibraryOrder)
-        .outerjoin(Logo, Channel.logo_url == literal("/api/logo/id/") + cast(Logo.id, String))
+        _library_rows().outerjoin(ChannelLibraryOrder)
         .where(*conditions).order_by(LiveGroup.sort_order.nulls_last(), LiveGroup.id.nulls_last(), *library_sort()).limit(limit).offset(offset)
     )).all()
-    return {"total": total, "items": [
-        {"id": channel.id, "name": channel.name, "logo_url": channel.logo_url,
-         "logo_id": local_logo_id(channel.logo_url),
-         "logo_image_url": f"{channel.logo_url}?v={int(logo_updated.timestamp() * 1000000)}" if logo_updated else None,
-         "group_id": group.id if group else None, "group_name": group.name if group else None}
-        for channel, group, logo_updated in rows
-    ]}
+    return {"total": total, "items": [_library_item(*row) for row in rows]}
 
 
 @router.get("/groups")
@@ -190,9 +205,8 @@ async def update_master(channel_id: int, payload: ChannelUpdate, session: AsyncS
                 "target": {"id": collision.id, "name": collision.name, "group_name": target_group.name if target_group else None},
             })
         await merge_masters(session, channel, collision)
-        await recompute_live_status(session)
-        await session.commit()
-        return {"id": collision.id, "merged": True}
+        saved = await _save_updated_channel(session, collision.id)
+        return {**saved, "merged": True}
     if merge_target_id is not None:
         raise HTTPException(409, "合并目标与原频道已不在同一分组，请重新保存")
     if edits_name:
@@ -201,9 +215,7 @@ async def update_master(channel_id: int, payload: ChannelUpdate, session: AsyncS
         await move_master(session, channel, group)
     if "logo_id" in payload.model_fields_set:
         await set_master_logo(session, channel, logo)
-    await recompute_live_status(session)
-    await session.commit()
-    return {"id": channel.id}
+    return await _save_updated_channel(session, channel.id)
 
 
 @router.delete("/{channel_id}")

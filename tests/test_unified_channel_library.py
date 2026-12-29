@@ -270,8 +270,9 @@ class UnifiedChannelLibraryTests(IsolatedAsyncioTestCase):
             for group in (first, second):
                 await create_master(ChannelFields(name="CCTV-1", group_id=group.id), session)
             saved = await update_master(original["id"], ChannelUpdate(name="金鹰纪实"), session)
-            self.assertEqual(saved, original)
+            self.assertEqual(saved["id"], original["id"])
             listed = await list_library(q="金鹰纪实", limit=10, offset=0, session=session)
+            self.assertIn(saved["item"], listed["items"])
             self.assertEqual({(row["id"], row["group_id"]) for row in listed["items"]},
                              {(original["id"], first.id), (other["id"], second.id)})
             with self.assertRaises(HTTPException) as conflict:

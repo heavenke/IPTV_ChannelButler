@@ -210,7 +210,7 @@ export const api = {
   createCatalogChannel: (payload: { name: string; group_id: number | null; logo_id?: number | null }) =>
     request<{ id: number }>('/api/channel-library', json('POST', payload)),
   updateCatalogChannel: (id: number, payload: { name: string; group_id: number | null; logo_id?: number | null; merge_target_id?: number }) =>
-    request<{ id: number }>('/api/channel-library/' + id, json('PATCH', payload)),
+    request<{ id: number; item: CatalogChannel }>('/api/channel-library/' + id, json('PATCH', payload)),
   deleteCatalogChannel: (id: number) => request<{ ok: boolean }>('/api/channel-library/' + id, { method: 'DELETE' }),
   deleteCatalogGroup: (id: number) => request<{ ok: boolean }>('/api/channel-library/groups/' + id, { method: 'DELETE' }),
 
